@@ -19,6 +19,9 @@ Windows-приложение: иконка в трее с радиальным �
 | `aibar/providers/` | по модулю на провайдера (claude, codex, copilot, cursor, gemini, grok, kimi, openai_api, opencode, tavily, zai), общий контракт в `base.py` |
 | `aibar/ui/` | дашборд, виджет и его плитки, ховер-панель, индикаторы, плашки, сворачивание у края, удержание в верхнем слое (`topmost.py`) |
 | `aibar/polling.py` | цикл опроса лимитов |
+| `aibar/agentstats.py` | согласованный снимок SQLite и автономный экспорт статистики (slem) |
+| `aibar/stats_refresh.py` + `stats_server.py` | фоновый сбор AgentPulse, локальный сервер, восстановление открытой страницы |
+| `aibar/resources/stats_live.js` + `collect_agentpulse.py` | клиент автообновления и запуск сервиса через Python AgentPulse |
 | `aibar/geoblock.py` | анонимная проба перед опросом: при 403 токены не отправляются вовсе |
 | `aibar/config.py` | пользовательские настройки, позиция и размер виджета |
 | `aibar/update.py` | часовая сверка версии с последним релизом на GitHub |
@@ -34,6 +37,11 @@ Windows-приложение: иконка в трее с радиальным �
 python -m pytest tests/ -q      # тесты
 python run_aibar.py             # запуск из исходников
 ```
+
+Для полного прогона статистики нужны установленный AgentPulse, Playwright и
+Google Chrome; `AGENTPULSE_ROOT` меняет корень тестовой интеграции. Устройство,
+настройки и зависимости описаны в разделе статистики README. Принятый этап
+11.11.2026: `docs/ПРОВЕРКА-автообновление-статистики-2026-11-11.md`.
 
 Выпуск новой версии (exe → GitHub Release → корпоративная папка) — скиллом
 `release`, а не руками: там же бампается `__version__`.

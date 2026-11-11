@@ -11,7 +11,7 @@ from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QIcon, QPainter,
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import __version__, config, theme
-from .agentstats import open_stats
+from .stats_refresh import StatsController
 from .geoblock import GeoBlockGuard
 from .help import open_help
 from .polling import poll_all
@@ -127,10 +127,14 @@ class AIBarApp:
         self.tray.setContextMenu(self._build_menu())
         self.tray.show()
 
+        self.stats = StatsController(self.cfg)
+        self.app.aboutToQuit.connect(self.stats.close)
         self.timer = QTimer()
         self.timer.timeout.connect(self.poller.poll)
+        self.timer.timeout.connect(self.stats.refresh)
         self.timer.start(self.cfg["refresh_seconds"] * 1000)
         self.poller.poll()
+        self.stats.refresh()
 
         self.update_checker = UpdateChecker()
         self.update_checker.update_available.connect(self.widget.set_update_available)
@@ -183,7 +187,7 @@ class AIBarApp:
         return menu
 
     def show_stats(self) -> None:
-        open_stats(self.cfg)
+        self.stats.open()
 
     def show_settings(self) -> None:
         if self._settings_dialog is not None and self._settings_dialog.isVisible():
@@ -201,12 +205,14 @@ class AIBarApp:
         dialog.apply_to(self.cfg)
         config.save(self.cfg)
         self.poller.set_config(self.cfg)
+        self.stats.set_config(self.cfg)
         self.timer.start(self.cfg["refresh_seconds"] * 1000)
         # the provider set may have changed — rebuild cards and tiles from scratch
         self.dashboard.clear_cards()
         self.widget.clear_tiles()
         self.snapshots = []
         self.poller.poll()
+        self.stats.refresh()
 
     def set_widget_mode(self, mode: str) -> None:
         self.cfg["widget_mode"] = mode

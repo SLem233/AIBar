@@ -18,7 +18,6 @@ from urllib.parse import quote
 
 import markdown
 
-from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QMessageBox
 
@@ -242,6 +241,7 @@ def load_data(
     con = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
     try:
         con.row_factory = sqlite3.Row
+        con.execute("BEGIN")  # все таблицы из одного снимка при фоновом collect
         sessions = [
             dict(r)
             for r in con.execute(
@@ -300,42 +300,24 @@ def generate(
 ) -> Path:
     """Render the standalone stats page; returns the written path."""
     data = load_data(db_path, cards_dir=cards_dir, outliers_since=outliers_since)
+    return write_snapshot(data, out_path, cards_dir)
+
+
+def render_page(data: dict) -> str:
+    """Один снимок данных для статического экспорта и живой страницы."""
     template = _resource("stats_template.html").read_text(encoding="utf-8")
     # "</" must not appear raw inside the inline <script> (a session title
     # containing </script> would terminate it); JSON stays equivalent.
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
-    page = template.replace("__AGENTPULSE_DATA__", payload)
+    return template.replace("__AGENTPULSE_DATA__", payload)
+
+
+def write_snapshot(data: dict, out_path: Path | str, cards_dir=None) -> Path:
+    """Записать готовый снимок, публикуя HTML целиком после рендера."""
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(page, encoding="utf-8")
+    temporary = out_path.with_suffix(".tmp")
+    temporary.write_text(render_page(data), encoding="utf-8")
+    temporary.replace(out_path)
     _write_cards(data, out_path, Path(cards_dir) if cards_dir else None)
     return out_path
-
-
-def open_stats(cfg: dict | None = None) -> None:
-    """Generate a fresh page from the ledger and open it in the browser."""
-    db_path = (cfg or {}).get("agentpulse_db") or DEFAULT_DB
-    cards_dir = (cfg or {}).get("agentpulse_cards") or DEFAULT_CARDS_DIR
-    outliers_since = (cfg or {}).get("agentpulse_outliers_since") or ""
-    try:
-        target = generate(
-            db_path,
-            CONFIG_DIR / "agentpulse_stats.html",
-            cards_dir=cards_dir,
-            outliers_since=outliers_since,
-        )
-    except FileNotFoundError:
-        QMessageBox.warning(
-            None,
-            "AIBar — статистика",
-            f"Не найден ledger AgentPulse:\n{db_path}\n\n"
-            "Проверьте путь в config.json (ключ agentpulse_db) и что "
-            "agentpulse collect уже запускался.",
-        )
-        return
-    except sqlite3.Error as exc:
-        QMessageBox.warning(
-            None, "AIBar — статистика", f"Не удалось прочитать ledger: {exc}"
-        )
-        return
-    QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
