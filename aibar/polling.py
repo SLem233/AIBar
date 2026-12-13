@@ -78,7 +78,7 @@ def poll_all(
                 snap = registry[name](cfg)
                 if snap.error and name in proxy:
                     snap = proxy[name]
-            if snap.source == opencodex.SOURCE and name in ("Claude", "Grok", "Z.ai"):
+            if snap is proxy.get(name) and name in ("Claude", "Grok", "Z.ai"):
                 prefix = {"Claude": "claude", "Grok": "grok", "Z.ai": "zai"}[name]
                 if renewal := subscription_renewal(cfg, prefix):
                     snap.extra["Продление"] = renewal

@@ -12,6 +12,7 @@ import requests
 from .base import (
     ProviderSnapshot,
     RateWindow,
+    ResetTickets,
     looks_like_api_key,
     parse_unix,
     subscription_renewal,
@@ -22,6 +23,7 @@ HOSTS = {
     "bigmodel-cn": "https://open.bigmodel.cn",
 }
 QUOTA_PATH = "/api/monitor/usage/quota/limit"
+RESET_INVENTORY_PATH = "/api/biz/customer-package-reset/list"
 
 
 def _api_key(cfg: dict) -> str | None:
@@ -70,6 +72,34 @@ def _token_label(minutes: int | None) -> str:
     return "Токены"
 
 
+def _reset_tickets(host: str, headers: dict) -> list[ResetTickets]:
+    try:
+        response = requests.get(
+            host + RESET_INVENTORY_PATH,
+            params={"targetType": "PERSONAL"},
+            headers=headers,
+            timeout=8,
+            allow_redirects=False,
+        )
+        body = response.json() if response.status_code == 200 else None
+    except (requests.RequestException, ValueError):
+        return []
+    if not isinstance(body, dict) or body.get("success") is not True or body.get("code") != 200:
+        return []
+    inventory = body.get("data")
+    if not isinstance(inventory, dict):
+        return []
+
+    tickets = []
+    for key, label in (("fiveHourResets", "5 часов"), ("weekResets", "Неделя")):
+        rows = inventory.get(key)
+        if isinstance(rows, list) and all(
+            isinstance(row, dict) and type(row.get("available")) is bool for row in rows
+        ):
+            tickets.append(ResetTickets(sum(row["available"] for row in rows), label))
+    return tickets
+
+
 def fetch(cfg: dict | None = None) -> ProviderSnapshot:
     cfg = cfg or {}
     snap = ProviderSnapshot(provider="Z.ai")
@@ -82,14 +112,16 @@ def fetch(cfg: dict | None = None) -> ProviderSnapshot:
         return snap
 
     host = HOSTS.get(cfg.get("zai_region", "global"), HOSTS["global"])
+    headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
     try:
         resp = requests.get(
             host + QUOTA_PATH,
-            headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
+            headers=headers,
             timeout=30,
+            allow_redirects=False,
         )
-    except requests.RequestException as exc:
-        snap.error = f"Сетевая ошибка: {exc}"
+    except requests.RequestException:
+        snap.error = "Сетевая ошибка при чтении квот Z.ai"
         return snap
 
     if resp.status_code in (401, 403):
@@ -138,6 +170,8 @@ def fetch(cfg: dict | None = None) -> ProviderSnapshot:
 
     if not snap.windows:
         snap.error = "API не вернул ни одного лимита"
+    else:
+        snap.reset_tickets = _reset_tickets(host, headers)
 
     renewal = subscription_renewal(cfg, "zai")
     if renewal:

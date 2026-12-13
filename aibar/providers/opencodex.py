@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .base import ProviderSnapshot, RateWindow, ResetTickets, parse_unix, ticket_count
@@ -17,27 +18,57 @@ TARGETS = {
     "zai": {"Z.ai"},
 }
 _ACCOUNT_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+_NPM_MODULES = ("@bitkyc08/opencodex", "opencodex")
 
 
-def _client_path() -> Path | None:
-    names = ("opencodex.exe", "ocx.exe", "opencodex.cmd", "ocx.cmd") if os.name == "nt" else (
-        "opencodex", "ocx"
-    )
-    for entry in os.get_exec_path():
-        directory = Path(entry)
-        if not directory.is_absolute():
-            continue
-        for name in names:
+def _client_command() -> tuple[str, ...] | None:
+    directories = [Path(entry) for entry in os.get_exec_path() if Path(entry).is_absolute()]
+    if os.name != "nt":
+        return next(
+            ((str(path),) for directory in directories for name in ("opencodex", "ocx")
+             if (path := directory / name).is_file() and os.access(path, os.X_OK)),
+            None,
+        )
+
+    return _windows_client_command(directories, os.environ)
+
+
+def _windows_client_command(directories: list[Path], env) -> tuple[str, ...] | None:
+    # Explorer and an existing terminal can have different PATH values.
+    directories = list(directories)
+    if prefix := env.get("NPM_CONFIG_PREFIX"):
+        directories.append(Path(prefix))
+    if appdata := env.get("APPDATA"):
+        directories.append(Path(appdata) / "npm")
+    directories = [directory for directory in dict.fromkeys(directories) if directory.is_absolute()]
+
+    node_dirs = list(directories)
+    if program_files := env.get("ProgramFiles"):
+        node_dirs.append(Path(program_files) / "nodejs")
+    node = next((p for folder in node_dirs if (p := folder / "node.exe").is_file()), None)
+
+    for directory in directories:
+        for name in ("opencodex.exe", "ocx.exe"):
             path = directory / name
-            if path.is_file() and (path.suffix != ".cmd" or not re.search(r'[%"!&^()|<>\r\n]', str(path))):
-                return path
+            if path.is_file():
+                return (str(path),)
+        if node is not None:
+            for package in _NPM_MODULES:
+                script = directory / "node_modules" / package / "bin" / "ocx.mjs"
+                if script.is_file():
+                    return str(node), str(script)
+        # Older installs may only have a wrapper with a different layout.
+        for name in ("opencodex.cmd", "ocx.cmd"):
+            path = directory / name
+            if path.is_file() and not re.search(r'[%"!&^()|<>\r\n]', str(path)):
+                return (str(path),)
     return None
 
 
-def _read(client: Path, *args: str) -> dict:
+def _read(client: tuple[str, ...], *args: str) -> dict:
     try:
         result = subprocess.run(
-            [str(client), "account", *args, "--json"],
+            [*client, "account", *args, "--json"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -84,7 +115,7 @@ def _plan(row: dict) -> str:
     return plan.replace("_", " ").capitalize()[:32] if isinstance(plan, str) else ""
 
 
-def _ticket_summary(client: Path, provider: str, row: dict, quota: dict) -> int | None:
+def _ticket_summary(client: tuple[str, ...], provider: str, row: dict, quota: dict) -> int | None:
     account_id = row.get("id")
     if not isinstance(account_id, str) or not _ACCOUNT_ID.fullmatch(account_id):
         return None
@@ -111,10 +142,39 @@ def _ticket_summary(client: Path, provider: str, row: dict, quota: dict) -> int 
     return None
 
 
-def _source_snapshots(client: Path, provider: str, enabled: set[str]) -> dict[str, ProviderSnapshot]:
+def _cached_grok() -> dict[str, ProviderSnapshot]:
+    override = os.environ.get("OPENCODEX_HOME", "").strip()
+    home = Path(override).expanduser() if override else Path.home() / ".opencodex"
+    try:
+        data = json.loads((home / "provider-account-quota-cache.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    rows = data.get("rows") if isinstance(data, dict) and data.get("version") == 1 else None
+    if not isinstance(rows, dict):
+        return {}
+
+    matches = []
+    now = datetime.now(timezone.utc)
+    for key, quota in rows.items():
+        if not key.startswith("xai\0") or not isinstance(quota, dict):
+            continue
+        updated = quota.get("updatedAt")
+        observed_at = parse_unix(updated / 1000) if type(updated) in (float, int) else None
+        if observed_at is None or not 0 <= (now - observed_at).total_seconds() <= 6 * 3600:
+            continue
+        windows = quota_windows(quota)
+        if windows:
+            matches.append(ProviderSnapshot(
+                "Grok", windows=windows, source="Кэш OpenCodex", fetched_at=observed_at,
+            ))
+    # Without the current roster, only use an unambiguous single cached account.
+    return {"Grok": matches[0]} if len(matches) == 1 else {}
+
+
+def _source_snapshots(client: tuple[str, ...], provider: str, enabled: set[str]) -> dict[str, ProviderSnapshot]:
     rows = _read(client, "list", provider, "--quota").get("accounts")
     if not isinstance(rows, list):
-        return {}
+        return _cached_grok() if provider == "xai" else {}
     rows = [row for row in rows if isinstance(row, dict) and row.get("provider") == provider]
     if provider != "openai":
         active = next((row for row in rows if row.get("active") is True), None)
@@ -159,9 +219,9 @@ def _source_snapshots(client: Path, provider: str, enabled: set[str]) -> dict[st
 
 def fetch(enabled: set[str]) -> dict[str, ProviderSnapshot]:
     targets = [(provider, enabled & names) for provider, names in TARGETS.items() if enabled & names]
-    client = _client_path() if targets else None
+    client = _client_command() if targets else None
     if client is None:
-        return {}
+        return _cached_grok() if "Grok" in enabled else {}
     snapshots = {}
     with ThreadPoolExecutor(max_workers=len(targets)) as executor:
         for result in executor.map(lambda target: _source_snapshots(client, *target), targets):
