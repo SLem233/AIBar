@@ -96,8 +96,8 @@ class SettingsDialog(QDialog):
             self._checks[name] = check
             layout.addWidget(check)
         note = QLabel(
-            "Claude, Codex, Cursor и Google используют токены установленных "
-            "приложений — ключи для них не нужны."
+            "Запущенный OpenCodex передаёт AIBar готовые квоты для Claude, Codex, "
+            "Grok и Z.ai. Войдите в нужные аккаунты в OpenCodex."
         )
         note.setWordWrap(True)
         note.setStyleSheet(f"color: {theme.TEXT_MUTED}; font-size: 11px;")

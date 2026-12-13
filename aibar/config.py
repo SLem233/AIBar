@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+from .providers.codex_pool import cache_path
+
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "AIBar"
 CONFIG_PATH = CONFIG_DIR / "config.json"
 
@@ -78,7 +80,7 @@ def _migrate(data: dict) -> dict:
         if (
             "Codex" in providers
             and "Codex Пул" not in providers
-            and (Path.home() / ".opencodex" / "codex-accounts.json").exists()
+            and cache_path().is_file()
         ):
             providers = list(providers)
             providers.insert(providers.index("Codex") + 1, "Codex Пул")
@@ -91,7 +93,7 @@ def load() -> dict:
         # utf-8-sig: tolerate a BOM if the file was edited by external tools
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
     except (FileNotFoundError, json.JSONDecodeError):
-        return dict(DEFAULTS)
+        data = {}
     return {**DEFAULTS, **_migrate(data)}
 
 

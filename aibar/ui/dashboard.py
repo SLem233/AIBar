@@ -1,6 +1,7 @@
 """Popup dashboard window: one card per provider with gauge and window rows."""
 
 from datetime import datetime
+from html import escape
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -55,8 +56,14 @@ class ProviderCard(QFrame):
         self.gauge = RadialGauge(size=GAUGE_SIZE)
         self.title = QLabel()
         self.title.setObjectName("cardTitle")
+        self.title.setTextFormat(Qt.PlainText)
         self.plan = QLabel()
         self.plan.setObjectName("cardPlan")
+        self.plan.setTextFormat(Qt.PlainText)
+        self.tickets = QLabel()
+        self.tickets.setObjectName("resetTickets")
+        self.tickets.setTextFormat(Qt.PlainText)
+        self.tickets.hide()
 
         self.rows = QGridLayout()
         self.footer_rows = QGridLayout()
@@ -67,8 +74,10 @@ class ProviderCard(QFrame):
             grid.setColumnStretch(0, 1)  # label column absorbs width changes
 
         head = QHBoxLayout()
+        head.setSpacing(6)
         head.addWidget(self.title)
         head.addStretch()
+        head.addWidget(self.tickets)
         head.addWidget(self.plan)
 
         right = QVBoxLayout()
@@ -118,6 +127,8 @@ class ProviderCard(QFrame):
     def update_snapshot(self, snap: ProviderSnapshot) -> None:
         self.title.setText(snap.provider)
         self.plan.setText(snap.plan)
+        self.title.setToolTip(f"Источник: {snap.source}" if snap.source else "")
+        self._update_tickets(snap)
         self._clear_rows()
         self.gauge.set_percents([w.used_percent for w in snap.windows])
 
@@ -130,6 +141,7 @@ class ProviderCard(QFrame):
 
         if snap.error:
             error = QLabel(f"⚠ {snap.error}")
+            error.setTextFormat(Qt.PlainText)
             error.setWordWrap(True)
             error.setStyleSheet(f"color: {theme.WARNING};")
             self.rows.addWidget(error, 0, 0, 1, 3)
@@ -141,7 +153,7 @@ class ProviderCard(QFrame):
             chip = CHIP.format(color=theme.RING_COLORS[i]) if i < 3 else "·"
             countdown = window.reset_countdown()
             self._add_row(
-                f'{chip} <span style="color:{theme.TEXT_SECONDARY};">{window.label}</span>',
+                f'{chip} <span style="color:{theme.TEXT_SECONDARY};">{escape(window.label)}</span>',
                 f'<b style="color:{theme.TEXT_PRIMARY};">{window.used_percent:.0f}%</b>',
                 f'<span style="color:{theme.TEXT_MUTED};">↺ {countdown}</span>'
                 if countdown
@@ -150,10 +162,28 @@ class ProviderCard(QFrame):
             )
         for key, value in snap.extra.items():
             self._add_row(
-                f'<span style="color:{theme.TEXT_MUTED};">{key}</span>',
-                f'<span style="color:{theme.TEXT_SECONDARY};">{value}</span>',
+                f'<span style="color:{theme.TEXT_MUTED};">{escape(str(key))}</span>',
+                f'<span style="color:{theme.TEXT_SECONDARY};">{escape(str(value))}</span>',
                 grid=self.footer_rows if key in RENEWAL_KEYS else self.rows,
             )
+
+    def _update_tickets(self, snap: ProviderSnapshot) -> None:
+        tickets = snap.reset_tickets if not (snap.paused or snap.stale or snap.error) else []
+        if not tickets:
+            self.tickets.hide()
+            return
+        counts = " / ".join(str(ticket.count) for ticket in tickets)
+        lines = [
+            f"{ticket.label}: {ticket.count}" if ticket.label else str(ticket.count)
+            for ticket in tickets
+        ]
+        description = "Доступно ручных сбросов · " + " · ".join(lines)
+        if snap.source:
+            description += f" · {snap.source}"
+        self.tickets.setText(f"🎟 {counts}")
+        self.tickets.setToolTip(description)
+        self.tickets.setAccessibleName(description)
+        self.tickets.show()
 
 
 class DashboardWindow(QWidget):
@@ -182,6 +212,14 @@ class DashboardWindow(QWidget):
             }}
             #cardTitle {{ color: {theme.TEXT_PRIMARY}; font-size: 14px; font-weight: 600; }}
             #cardPlan {{ color: {theme.TEXT_MUTED}; font-size: 11px; }}
+            #resetTickets {{
+                color: {theme.TEXT_PRIMARY};
+                background: {theme.PAGE};
+                border: 1px solid {theme.BORDER};
+                border-radius: 6px;
+                padding: 1px 5px;
+                font-size: 11px;
+            }}
             #header {{ color: {theme.TEXT_PRIMARY}; font-size: 14px; font-weight: 600; }}
             #footer {{ color: {theme.TEXT_MUTED}; font-size: 11px; }}
             QPushButton {{

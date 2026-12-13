@@ -6,13 +6,18 @@ CodexBar uses. Tokens are refreshed by codex itself; we never write the file.
 """
 
 import json
+import os
 from pathlib import Path
 
 import requests
 
-from .base import ProviderSnapshot, RateWindow, decode_jwt_payload, format_date, parse_iso8601, parse_unix
+from .base import (
+    ProviderSnapshot, RateWindow, ResetTickets, decode_jwt_payload, format_date,
+    parse_iso8601, parse_unix, ticket_count,
+)
 
 USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
+TICKETS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
 
 AUTH_PATH = Path.home() / ".codex" / "auth.json"
 
@@ -36,10 +41,28 @@ def _window_label(window: dict, fallback: str) -> str:
     return fallback
 
 
+def _available_tickets(data: dict, headers: dict) -> int | None:
+    summary = data.get("rate_limit_reset_credits")
+    count = ticket_count(summary.get("available_count")) if isinstance(summary, dict) else None
+    if count is not None:
+        return count
+    try:
+        resp = requests.get(TICKETS_URL, headers=headers, timeout=8, allow_redirects=False)
+        if resp.status_code == 200:
+            body = resp.json()
+            if isinstance(body, dict):
+                return ticket_count(body.get("available_count"))
+    except (requests.RequestException, ValueError):
+        pass
+    return None
+
+
 def fetch(cfg: dict | None = None) -> ProviderSnapshot:
     snap = ProviderSnapshot(provider="Codex")
+    home = os.environ.get("CODEX_HOME", "").strip()
+    auth_path = Path(home).expanduser() / "auth.json" if home else AUTH_PATH
     try:
-        auth = json.loads(AUTH_PATH.read_text(encoding="utf-8"))
+        auth = json.loads(auth_path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         snap.error = "Файл ~/.codex/auth.json не найден"
         return snap
@@ -78,6 +101,9 @@ def fetch(cfg: dict | None = None) -> ProviderSnapshot:
         return snap
 
     data = resp.json()
+    count = _available_tickets(data, headers)
+    if count is not None:
+        snap.reset_tickets.append(ResetTickets(count))
     plan = data.get("plan_type") or ""
     snap.plan = plan.replace("_", " ").capitalize()
 

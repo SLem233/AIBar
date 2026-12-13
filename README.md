@@ -89,13 +89,13 @@
 
 | Провайдер | Источник авторизации | API |
 |-----------|----------------------|-----|
-| Claude (Claude Code) | `~/.claude/.credentials.json` | `api.anthropic.com/api/oauth/usage` |
-| Codex (ChatGPT) | `~/.codex/auth.json` | `chatgpt.com/backend-api/wham/usage` |
-| Codex Пул (opencodex) | `~/.opencodex/codex-accounts.json` | тот же `wham/usage` по каждому аккаунту пула |
+| Claude | OpenCodex или вход Claude Code / Desktop | OpenCodex или `api.anthropic.com/api/oauth/usage` |
+| Codex (ChatGPT) | Вход Codex или OpenCodex | `chatgpt.com/backend-api/wham/usage` или OpenCodex |
+| Codex Пул | Дополнительные аккаунты OpenCodex | OpenCodex и его локальный кэш квот |
 | Cursor | `%APPDATA%\Cursor\...\state.vscdb` | `cursor.com/api/usage-summary` |
-| Z.ai / zcode | API-ключ в настройках или `Z_AI_API_KEY` | `api.z.ai/api/monitor/usage/quota/limit` |
+| Z.ai / zcode | API-ключ в настройках, `Z_AI_API_KEY` или OpenCodex | `api.z.ai/api/monitor/usage/quota/limit` или OpenCodex |
 | Kimi (Moonshot) | API-ключ coding-плана или `KIMI_API_KEY` | `api.kimi.com/coding/v1/usages` |
-| Grok (xAI) | `~/.grok/auth.json` (вход через grok CLI) | `cli-chat-proxy.grok.com/v1/billing` |
+| Grok (xAI) | OpenCodex или вход в Grok CLI | OpenCodex или `cli-chat-proxy.grok.com/v1/billing` |
 | GitHub Copilot | токен GitHub: настройки, `GITHUB_TOKEN`/`GH_TOKEN` или `gh auth token` | `api.github.com/copilot_internal/user` |
 | OpenCode | cookie `auth` с opencode.ai (в настройках) | `opencode.ai/_server` (RPC) |
 | Google (Gemini) | вход в `gemini` CLI (`~/.gemini`) | `cloudcode-pa.googleapis.com` (квоты моделей) |
@@ -103,9 +103,19 @@
 | Tavily | API-ключ `tvly-…` или `TAVILY_API_KEY` | `api.tavily.com/usage` |
 
 Провайдеры включаются в **Настройках** (меню трея или правый клик по виджету).
-Claude, Codex и Cursor работают без ключей — приложение только читает токены,
-которые поддерживают сами приложения (`claude`, `codex`, Cursor). Если токен
-истёк, достаточно запустить соответствующий CLI/приложение.
+
+**OpenCodex на Windows.** Запустите [OpenCodex](https://github.com/lidge-jun/opencodex)
+с уже подключёнными аккаунтами. AIBar автоматически обнаруживает `opencodex`
+или `ocx` в PATH и получает готовые сводки квот через команды чтения OpenCodex.
+Включите «Codex» и «Codex Пул» для основного и дополнительных аккаунтов.
+Для Claude и Grok используется активный аккаунт OpenCodex. Для Codex и Z.ai
+сначала используется собственный источник AIBar, если он доступен.
+
+**Билеты ручного сброса.** В большом дашборде значок 🎟 показывает число
+доступных сбросов, если источник сообщил его для Codex, Claude или Grok.
+Подсказка показывает разбивку по аккаунтам, а таймер у строки лимита
+показывает время обычного автоматического сброса. Источники Z.ai передают
+квоты, но в этой версии пока не передают билеты.
 
 **Claude без запуска CLI.** Протухший токен приложение меняет само: берёт
 refresh-токен из `~/.claude/.credentials.json`, получает новый и записывает его

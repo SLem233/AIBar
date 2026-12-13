@@ -16,8 +16,8 @@ from dataclasses import replace
 from datetime import datetime, timezone
 
 from .geoblock import GATED_PROVIDERS, GeoBlockGuard
-from .providers import PROVIDERS
-from .providers.base import ProviderSnapshot
+from .providers import PROVIDERS, opencodex
+from .providers.base import ProviderSnapshot, subscription_renewal
 
 # Дольше этого срока старые проценты — уже не «последнее известное», а вымысел.
 STALE_MAX_AGE_SECONDS = 6 * 3600
@@ -26,7 +26,7 @@ STALE_MAX_AGE_SECONDS = 6 * 3600
 def _paused(name: str, last_good: ProviderSnapshot | None) -> ProviderSnapshot:
     if last_good is None:
         return ProviderSnapshot(provider=name, paused=True)
-    return replace(last_good, paused=True, error=None, http_status=None)
+    return replace(last_good, paused=True, error=None, http_status=None, reset_tickets=[])
 
 
 def _stale(
@@ -45,6 +45,9 @@ def _stale(
         windows=last_good.windows,
         plan=snap.plan or last_good.plan,
         extra=snap.extra or last_good.extra,
+        source=last_good.source,
+        reset_tickets=[],
+        fetched_at=last_good.fetched_at,
         stale=True,
     )
 
@@ -55,21 +58,32 @@ def poll_all(
     last_good: dict[str, ProviderSnapshot],
     registry: dict | None = None,
 ) -> list[ProviderSnapshot]:
-    registry = PROVIDERS if registry is None else registry
+    use_proxy = registry is None
+    registry = PROVIDERS if use_proxy else registry
     names = [n for n in cfg.get("providers") or [] if n in registry]
     # The geo-block is shared, so one anonymous check decides for all gated
     # providers this cycle.
     gated = [n for n in names if n in GATED_PROVIDERS]
     blocked = bool(gated) and guard.geo_blocked()
+    proxy = opencodex.fetch(set(names) - (set(gated) if blocked else set())) if use_proxy else {}
     snapshots = []
     for name in names:
         if blocked and name in GATED_PROVIDERS:
             snapshots.append(_paused(name, last_good.get(name)))
             continue
         try:
-            snap = registry[name](cfg)
-        except Exception as exc:  # a provider crash must not kill polling
-            snap = ProviderSnapshot(provider=name, error=str(exc))
+            # Keep detailed native Codex/Z.ai readings when available.
+            snap = proxy.get(name) if name not in ("Codex", "Z.ai") else None
+            if snap is None:
+                snap = registry[name](cfg)
+                if snap.error and name in proxy:
+                    snap = proxy[name]
+            if snap.source == opencodex.SOURCE and name in ("Claude", "Grok", "Z.ai"):
+                prefix = {"Claude": "claude", "Grok": "grok", "Z.ai": "zai"}[name]
+                if renewal := subscription_renewal(cfg, prefix):
+                    snap.extra["Продление"] = renewal
+        except Exception:  # do not expose exception details from a credentialed request
+            snap = proxy.get(name) or ProviderSnapshot(provider=name, error="Не удалось прочитать квоты")
         if guard.is_geo_block(name, snap.http_status):
             snap = _paused(name, last_good.get(name))
         elif snap.error:

@@ -33,13 +33,13 @@ PROVIDERS = {
 
 # Short hints shown in the settings dialog
 PROVIDER_HINTS = {
-    "Claude": "токен Claude Code (~/.claude)",
-    "Codex": "токен codex CLI (~/.codex)",
-    "Codex Пул": "пул аккаунтов opencodex (~/.opencodex)",
+    "Claude": "OpenCodex или вход Claude Code / Desktop",
+    "Codex": "вход Codex или OpenCodex",
+    "Codex Пул": "дополнительные аккаунты OpenCodex",
     "Cursor": "сессия приложения Cursor",
-    "Z.ai": "API-ключ coding-плана (zcode)",
+    "Z.ai": "ключ coding-плана или OpenCodex",
     "Kimi": "API-ключ coding-плана (api.kimi.com)",
-    "Grok": "токен grok CLI (~/.grok/auth.json)",
+    "Grok": "OpenCodex или собственный вход Grok CLI",
     "Copilot": "токен GitHub (gh auth login)",
     "OpenCode": "cookie с opencode.ai",
     "Google": "квоты Gemini (вход gemini CLI, ~/.gemini)",

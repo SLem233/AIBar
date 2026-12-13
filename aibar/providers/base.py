@@ -33,6 +33,18 @@ class RateWindow:
 
 
 @dataclass
+class ResetTickets:
+    """A provider-reported count of manual resets for one account or window."""
+
+    count: int
+    label: str = ""
+
+
+def ticket_count(value: object) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+@dataclass
 class ProviderSnapshot:
     """Result of one usage poll for a provider."""
 
@@ -45,6 +57,8 @@ class ProviderSnapshot:
     paused: bool = False  # geo-blocked (no VPN): windows hold last good data
     stale: bool = False  # fetch failed: windows hold last good data, error shown
     fetched_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    reset_tickets: list[ResetTickets] = field(default_factory=list)
+    source: str = ""
 
     @property
     def session_percent(self) -> float | None:
