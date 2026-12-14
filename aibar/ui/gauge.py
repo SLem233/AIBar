@@ -31,6 +31,8 @@ class RadialGauge(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
+        if not self.isEnabled():
+            painter.setOpacity(0.45)
         painter.setRenderHint(QPainter.Antialiasing)
 
         side = min(self.width(), self.height())

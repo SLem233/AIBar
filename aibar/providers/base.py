@@ -33,6 +33,18 @@ class RateWindow:
 
 
 @dataclass
+class ResetTickets:
+    """A provider-reported count of manual resets for one account or window."""
+
+    count: int
+    label: str = ""
+
+
+def ticket_count(value: object) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+@dataclass
 class ProviderSnapshot:
     """Result of one usage poll for a provider."""
 
@@ -45,6 +57,22 @@ class ProviderSnapshot:
     paused: bool = False  # geo-blocked (no VPN): windows hold last good data
     stale: bool = False  # fetch failed: windows hold last good data, error shown
     fetched_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    reset_tickets: list[ResetTickets] = field(default_factory=list)
+    source: str = ""
+    profile_key: str = field(default="", repr=False)
+    duplicate_account: bool = False
+
+    @property
+    def display_name(self) -> str:
+        if self.provider == "Codex 2":
+            return "Codex_2"
+        if self.provider == "Codex" and self.profile_key.startswith("email-"):
+            return "Codex_1"
+        return self.provider
+
+    @property
+    def dimmed(self) -> bool:
+        return self.profile_key.startswith("email-") and bool(self.error or self.paused)
 
     @property
     def session_percent(self) -> float | None:

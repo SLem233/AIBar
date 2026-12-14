@@ -62,7 +62,7 @@ TIMEOUT = 30
 AUTH_KEY_PREFIX = "https://auth.x.ai::"
 EXPIRY_MARGIN_S = 120
 
-LOGIN_HINT = "войдите через grok CLI"
+LOGIN_HINT = "запустите OpenCodex с аккаунтом Grok или войдите через Grok CLI"
 TUI_HINT = "остаток покажет `grok` командой /usage"
 
 # Тип окна из currentPeriod. Список неполный намеренно: неизвестный тип уводим

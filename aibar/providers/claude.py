@@ -15,6 +15,7 @@ Refresh-токены Anthropic одноразовые: успешный обме
 """
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -23,11 +24,13 @@ import requests
 from .base import (
     ProviderSnapshot,
     RateWindow,
+    ResetTickets,
     parse_iso8601,
     subscription_renewal,
+    ticket_count,
 )
 
-USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+USAGE_URL = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1"
 PROFILE_URL = "https://api.anthropic.com/api/oauth/profile"
 TOKEN_URL = "https://api.anthropic.com/v1/oauth/token"
 BETA_HEADER = "oauth-2025-04-20"
@@ -63,7 +66,9 @@ WINDOW_KEYS = [
 
 # ---- файл с токеном -------------------------------------------------------
 def _cred_path() -> Path:
-    return Path.home() / ".claude" / ".credentials.json"
+    override = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    directory = Path(override).expanduser() if override else Path.home() / ".claude"
+    return directory / ".credentials.json"
 
 
 def _load_oauth() -> tuple[Path, dict]:
@@ -272,6 +277,18 @@ def fetch(cfg: dict | None = None) -> ProviderSnapshot:
     except ValueError:
         snap.error = "Невалидный JSON в ответе Anthropic"
         return snap
+
+    program = data.get("cedar_ember")
+    if isinstance(program, dict):
+        grants = program.get("grants")
+        if program.get("eligible") is False:
+            snap.reset_tickets.append(ResetTickets(0))
+        elif program.get("eligible") is True and isinstance(grants, list):
+            count = sum(
+                ticket_count(grant.get("resets_left")) or 0
+                for grant in grants if isinstance(grant, dict) and grant.get("usable_now") is True
+            )
+            snap.reset_tickets.append(ResetTickets(count))
 
     for key, label in WINDOW_KEYS:
         window = data.get(key)

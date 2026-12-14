@@ -80,17 +80,24 @@
     <h2>Провайдеры и авторизация</h2>
     <table>
       <tr><th>Провайдер</th><th>Что нужно</th></tr>
-      <tr><td>Claude</td><td>Ничего — используется токен Claude Code (<code>~/.claude</code>). Если истёк, запустите <code>claude</code>.</td></tr>
-      <tr><td>Codex</td><td>Ничего — токен codex CLI (<code>~/.codex</code>). Если истёк, запустите <code>codex</code>.</td></tr>
+      <tr><td>Claude</td><td>Активный аккаунт OpenCodex или вход в Claude Code / Desktop.</td></tr>
+      <tr><td>Codex</td><td>Обычный вход Codex или основной аккаунт OpenCodex.</td></tr>
+      <tr><td>Codex Пул</td><td>Дополнительные аккаунты OpenCodex. Если OpenCodex остановлен, AIBar может показать свежие данные из его кэша квот.</td></tr>
+      <tr><td>Grok</td><td>Активный аккаунт OpenCodex или вход в Grok CLI.</td></tr>
       <tr><td>Cursor</td><td>Ничего — сессия установленного приложения Cursor.</td></tr>
-      <tr><td>Z.ai (zcode)</td><td>API-ключ coding-плана: z.ai → Manage API Key → Coding Plan. Вставьте в Настройках (регион Global или BigModel CN). Подхватывается и из переменной <code>Z_AI_API_KEY</code>.</td></tr>
+      <tr><td>Z.ai (zcode)</td><td>API-ключ coding-плана в настройках или <code>Z_AI_API_KEY</code>. Если собственная квота недоступна, AIBar попробует получить её из OpenCodex.</td></tr>
       <tr><td>OpenCode</td><td>Cookie <code>auth</code> с opencode.ai: DevTools (F12) → Application → Cookies → скопируйте строку <code>auth=…</code> в Настройки. Workspace определяется сам.</td></tr>
       <tr><td>OpenAI API</td><td><b style="color:var(--text)">Admin-ключ</b> (platform.openai.com → Settings → Organization → Admin keys). Обычный ключ проекта не подойдёт. Показывает расход за месяц и остаток на счету: введите в Настройках остаток со страницы биллинга и дату — дальше расходы вычитаются автоматически. Бюджет $/мес даёт кольцо с процентом.</td></tr>
       <tr><td>Google (Gemini)</td><td>Вход в <code>gemini</code> CLI (токен из <code>~/.gemini</code>). Показывает квоты моделей Pro/Flash. Баланс AI Studio API Google программно не отдаёт.</td></tr>
       <tr><td>Tavily</td><td>Обычный API-ключ <code>tvly-…</code> — квота кредитов плана за месяц. Подхватывается и из <code>TAVILY_API_KEY</code>.</td></tr>
     </table>
     <p class="muted">Serper.dev не даёт API для проверки баланса — его мониторить нельзя (только вручную в их дашборде).</p>
-    <p class="muted">AIBar только читает локальные токены и ничего не отправляет никуда, кроме официальных API провайдеров.</p>
+    <h3>Две подписки Codex</h3>
+    <p>На вкладке «Codex» включите Codex_1 и Codex_2, укажите разные email и по очереди нажмите «Войти». Завершите каждый вход в браузере и нажмите OK. Для входа нужен установленный codex.exe в PATH. AIBar сам создаёт отдельные профили. Поля «Папка 1» и «Папка 2» позволяют указать существующие профили.</p>
+    <p>Вторая карточка по умолчанию выключена. Снимите флажок, чтобы скрыть её без потери данных. Если вход недоступен, кольцо приглушается, а строка «Данные на» показывает время последнего замера. Чтобы видеть обе карточки на виджете, отключите мини-режим.</p>
+    <h3>OpenCodex</h3>
+    <p class="muted">Для подключения запустите <a href="https://github.com/lidge-jun/opencodex" style="color:var(--accent)">OpenCodex</a> с вашими аккаунтами. AIBar находит клиент в PATH или в пользовательском каталоге npm на Windows.</p>
+    <p class="muted">Значок 🎟 показывает доступные ручные сбросы Codex, Claude, Grok и Z.ai. Для Z.ai нужен ключ личного Coding Plan, в подсказке видны билеты на 5 часов и на неделю.</p>
   </section>
 
   <section>
@@ -114,7 +121,7 @@
     <h2>Если что-то не так</h2>
     <ul>
       <li><b style="color:var(--text)">⚠ в карточке</b> — текст ошибки там же: чаще всего истёкший токен (перезапустите соответствующий CLI) или нет сети.</li>
-      <li><b style="color:var(--text)">401 у Claude/Codex</b> — выполните <code>claude</code> / <code>codex</code> в терминале, токен обновится сам.</li>
+      <li><b style="color:var(--text)">401 у Claude/Codex</b> — повторите вход. Для закреплённой подписки нажмите «Войти» рядом с её email в настройках Codex.</li>
       <li><b style="color:var(--text)">⏸ нет VPN</b> — гео-блок: включите VPN, данные обновятся сами на ближайшем цикле. Пока VPN выключен, приложение не отправляет запросы (и токены) к Claude, Codex и OpenAI API.</li>
       <li><b style="color:var(--text)">Пусто у Z.ai</b> — проверьте регион (Global ↔ BigModel CN) и ключ.</li>
     </ul>

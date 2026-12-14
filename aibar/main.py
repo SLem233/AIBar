@@ -26,26 +26,36 @@ class UsagePoller(QObject):
     """Fetches all providers in a background thread, emits results in the GUI thread."""
 
     snapshots_ready = Signal(list)
+    _finished = Signal(int, list)
 
     def __init__(self, cfg: dict, parent=None):
         super().__init__(parent)
         self._cfg = cfg
         self._busy = False
+        self._generation = 0
+        self._finished.connect(self._deliver)
         self._guard = GeoBlockGuard()
         self._last_good: dict[str, ProviderSnapshot] = {}
 
     def set_config(self, cfg: dict) -> None:
         self._cfg = cfg
+        self._generation += 1
 
     def poll(self) -> None:
         if self._busy:
             return
         self._busy = True
-        threading.Thread(target=self._fetch_all, daemon=True).start()
+        threading.Thread(target=self._fetch_all, args=(self._generation, dict(self._cfg)), daemon=True).start()
 
-    def _fetch_all(self) -> None:
-        snapshots = poll_all(dict(self._cfg), self._guard, self._last_good)
+    def _fetch_all(self, generation: int, cfg: dict) -> None:
+        snapshots = poll_all(cfg, self._guard, self._last_good)
+        self._finished.emit(generation, snapshots)
+
+    def _deliver(self, generation: int, snapshots: list) -> None:
         self._busy = False
+        if generation != self._generation:
+            self.poll()
+            return
         self.snapshots_ready.emit(snapshots)
 
 
@@ -266,16 +276,16 @@ class AIBarApp:
         tooltip_lines = []
         for snap in snapshots:
             if snap.paused:
-                tooltip_lines.append(f"{snap.provider}: ⏸ нет VPN")
+                tooltip_lines.append(f"{snap.display_name}: ⏸ нет VPN")
             elif snap.error:
-                tooltip_lines.append(f"{snap.provider}: ⚠ {snap.error}")
+                tooltip_lines.append(f"{snap.display_name}: ⚠ {snap.error}")
             else:
                 parts = [
                     f"{w.label} {w.used_percent:.0f}%" for w in snap.windows[:2]
                 ]
                 if not parts:  # spend-only providers (e.g. OpenAI without budget)
                     parts = [f"{k}: {v}" for k, v in list(snap.extra.items())[:1]]
-                tooltip_lines.append(f"{snap.provider}: {', '.join(parts)}")
+                tooltip_lines.append(f"{snap.display_name}: {', '.join(parts)}")
         self.tray.setToolTip(f"AIBar v{__version__}\n" + "\n".join(tooltip_lines))
 
 

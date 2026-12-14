@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import theme
+from ..codex_login import start_login
 from ..providers import PROVIDER_HINTS, PROVIDERS
 
 ZAI_REGIONS = [("global", "Global (api.z.ai)"), ("bigmodel-cn", "BigModel CN")]
@@ -73,6 +75,7 @@ class SettingsDialog(QDialog):
 
         tabs = QTabWidget()
         tabs.addTab(self._providers_tab(cfg), "Провайдеры")
+        tabs.addTab(self._codex_tab(cfg), "Codex")
         tabs.addTab(self._keys_tab(cfg), "Ключи")
         tabs.addTab(self._billing_tab(cfg), "Подписки и бюджет")
 
@@ -91,19 +94,76 @@ class SettingsDialog(QDialog):
         enabled = set(cfg.get("providers") or [])
         self._checks: dict[str, QCheckBox] = {}
         for name in PROVIDERS:
-            check = QCheckBox(f"{name} — {PROVIDER_HINTS.get(name, '')}")
+            label = {"Codex": "Codex_1", "Codex 2": "Codex_2"}.get(name, name)
+            check = QCheckBox(f"{label} — {PROVIDER_HINTS.get(name, '')}")
             check.setChecked(name in enabled)
             self._checks[name] = check
             layout.addWidget(check)
         note = QLabel(
-            "Claude, Codex, Cursor и Google используют токены установленных "
-            "приложений — ключи для них не нужны."
+            "Запущенный OpenCodex передаёт AIBar готовые квоты для Claude, Codex, "
+            "Grok и Z.ai. Войдите в нужные аккаунты в OpenCodex."
         )
         note.setWordWrap(True)
         note.setStyleSheet(f"color: {theme.TEXT_MUTED}; font-size: 11px;")
         layout.addStretch()
         layout.addWidget(note)
         return page
+
+    def _codex_tab(self, cfg: dict) -> QWidget:
+        page = QWidget()
+        form = QFormLayout(page)
+        note = QLabel(
+            "Отметьте нужные карточки. Введите email подписки и войдите "
+            "с этим адресом в браузере. Для каждого входа AIBar создаст отдельный профиль."
+        )
+        note.setWordWrap(True)
+        form.addRow(note)
+        self.codex_email = QLineEdit(cfg.get("codex_email") or "")
+        self.codex_second_email = QLineEdit(cfg.get("codex_second_email") or "")
+        self.login_buttons = []
+        self.login_status = QLabel()
+        self.login_status.setWordWrap(True)
+        for i, (name, field) in enumerate((("Codex", self.codex_email), ("Codex 2", self.codex_second_email))):
+            check = QCheckBox(f"Codex_{i+1}")
+            provider = self._checks[name]
+            check.setChecked(provider.isChecked())
+            check.toggled.connect(provider.setChecked)
+            provider.toggled.connect(check.setChecked)
+            field.setPlaceholderText("Email подписки")
+            button = QPushButton("Войти")
+            self.login_buttons.append(button)
+            button.clicked.connect(lambda _, second=bool(i): self._login(second))
+            button.setEnabled(check.isChecked())
+            check.toggled.connect(button.setEnabled)
+            row = QHBoxLayout()
+            row.addWidget(field, 1)
+            row.addWidget(button)
+            form.addRow(check, row)
+        form.addRow(self.login_status)
+        hint = QLabel(
+            "Если вы переключаете аккаунты вручную, AIBar также проверит "
+            "входы в папках ниже. Для обычного входа менять их не нужно."
+        )
+        hint.setWordWrap(True)
+        form.addRow(hint)
+        self.codex_home = QLineEdit(cfg.get("codex_home") or "")
+        self.codex_home.setPlaceholderText("CODEX_HOME или ~/.codex")
+        self.codex_second_home = QLineEdit(cfg.get("codex_second_home") or "")
+        self.codex_second_home.setPlaceholderText("~/.codex-2")
+        form.addRow("Папка 1", self.codex_home)
+        form.addRow("Папка 2", self.codex_second_home)
+        return page
+
+    def _login(self, second):
+        email = (self.codex_second_email if second else self.codex_email).text().strip()
+        if "@" not in email:
+            self.login_status.setText("Сначала укажите email подписки.")
+            return
+        try:
+            start_login(second)
+            self.login_status.setText("Завершите вход в браузере, затем нажмите OK для обновления квот.")
+        except OSError:
+            self.login_status.setText("Не удалось запустить Codex CLI. Проверьте установку и PATH.")
 
     def _keys_tab(self, cfg: dict) -> QWidget:
         page = QWidget()
@@ -237,6 +297,10 @@ class SettingsDialog(QDialog):
 
     # ---- result ---------------------------------------------------------
     def apply_to(self, cfg: dict) -> dict:
+        cfg["codex_email"] = self.codex_email.text().strip().casefold()
+        cfg["codex_second_email"] = self.codex_second_email.text().strip().casefold()
+        cfg["codex_home"] = self.codex_home.text().strip()
+        cfg["codex_second_home"] = self.codex_second_home.text().strip()
         cfg["providers"] = [n for n, c in self._checks.items() if c.isChecked()]
         cfg["zai_api_key"] = self.zai_key.text().strip()
         cfg["zai_region"] = self.zai_region.currentData()

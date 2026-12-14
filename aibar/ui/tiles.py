@@ -64,7 +64,8 @@ class GaugeTile(QWidget):
     def update_snapshot(self, snap: ProviderSnapshot) -> None:
         self.gauge.set_percents([w.used_percent for w in snap.windows])
         suffix = " ⏸" if snap.paused else (" ⚠" if snap.error else "")
-        self._caption_text = f"{snap.provider}{suffix}"
+        self.gauge.setEnabled(not snap.dimmed)
+        self._caption_text = f"{snap.display_name}{suffix}"
         self._countdown_text = soonest_countdown(snap.windows)
         self._apply_labels()
 

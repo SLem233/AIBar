@@ -1,6 +1,7 @@
 from . import (
     claude,
     codex,
+    codex_pool,
     copilot,
     cursor,
     gemini,
@@ -18,6 +19,8 @@ from .base import ProviderSnapshot, RateWindow
 PROVIDERS = {
     "Claude": claude.fetch,
     "Codex": codex.fetch,
+    "Codex 2": codex.fetch_second,
+    "Codex Пул": codex_pool.fetch,
     "Cursor": cursor.fetch,
     "Z.ai": zai.fetch,
     "Kimi": kimi.fetch,
@@ -31,12 +34,14 @@ PROVIDERS = {
 
 # Short hints shown in the settings dialog
 PROVIDER_HINTS = {
-    "Claude": "токен Claude Code (~/.claude)",
-    "Codex": "токен codex CLI (~/.codex)",
+    "Claude": "OpenCodex или вход Claude Code / Desktop",
+    "Codex": "вход Codex или OpenCodex",
+    "Codex 2": "отдельный профиль на вкладке «Codex»",
+    "Codex Пул": "дополнительные аккаунты OpenCodex",
     "Cursor": "сессия приложения Cursor",
-    "Z.ai": "API-ключ coding-плана (zcode)",
+    "Z.ai": "ключ coding-плана или OpenCodex",
     "Kimi": "API-ключ coding-плана (api.kimi.com)",
-    "Grok": "токен grok CLI (~/.grok/auth.json)",
+    "Grok": "OpenCodex или собственный вход Grok CLI",
     "Copilot": "токен GitHub (gh auth login)",
     "OpenCode": "cookie с opencode.ai",
     "Google": "квоты Gemini (вход gemini CLI, ~/.gemini)",
