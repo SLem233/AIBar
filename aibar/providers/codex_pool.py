@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .base import ProviderSnapshot, ResetTickets, parse_unix, ticket_count
-from .opencodex import quota_windows
+from .opencodex import pool_account_label, quota_windows
 
 OCX_HOME = Path.home() / ".opencodex"
 QUOTA_CACHE = "codex-quota-cache.json"
@@ -34,9 +34,9 @@ def fetch(cfg: dict | None = None) -> ProviderSnapshot:
         snap.error = "Квоты пула недоступны — запустите OpenCodex"
         return snap
 
-    account_number = 1  # The main account is shown separately.
     for account_id, quota in quotas.items():
-        if account_id == "__main__" or not isinstance(quota, dict):
+        label = pool_account_label(account_id)
+        if label is None or not isinstance(quota, dict):
             continue
         updated = quota.get("updatedAt")
         observed_at = parse_unix(updated / 1000) if type(updated) in (int, float) else cache_time
@@ -45,8 +45,6 @@ def fetch(cfg: dict | None = None) -> ProviderSnapshot:
         windows = quota_windows(quota, codex=True)
         if not windows:
             continue
-        account_number += 1
-        label = f"Аккаунт {account_number}"
         for window in windows:
             window.label = f"{window.label} · {label}"
         snap.windows.extend(windows)

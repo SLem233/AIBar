@@ -6,6 +6,7 @@ import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 
 from .base import ProviderSnapshot, RateWindow, ResetTickets, parse_unix, ticket_count
@@ -81,6 +82,14 @@ def _read(client: tuple[str, ...], *args: str) -> dict:
     except (OSError, ValueError, subprocess.SubprocessError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def pool_account_label(account_id: object) -> str | None:
+    """Use the same opaque display alias for live and cached pool rows."""
+    if not isinstance(account_id, str) or not account_id or account_id == "__main__":
+        return None
+    suffix = sha256(account_id.encode("utf-8", errors="surrogatepass")).hexdigest()[:10].upper()
+    return f"Аккаунт {suffix}"
 
 
 def quota_windows(quota: dict, *, codex: bool = False) -> list[RateWindow]:
@@ -182,13 +191,15 @@ def _source_snapshots(client: tuple[str, ...], provider: str, enabled: set[str])
         rows = [active] if active is not None else rows if len(rows) == 1 else []
 
     snapshots = {}
-    pool_index = 1
     for row in rows:
         account_id = row.get("id")
         name = "Codex" if account_id == "__main__" else "Codex Пул"
         if provider != "openai":
             name, = TARGETS[provider]
         if name not in enabled or row.get("needsReauth") is True:
+            continue
+        account = pool_account_label(account_id) if name == "Codex Пул" else ""
+        if account is None:
             continue
         quota = row.get("quota")
         if not isinstance(quota, dict):
@@ -201,10 +212,6 @@ def _source_snapshots(client: tuple[str, ...], provider: str, enabled: set[str])
         plan = _plan(row)
         if plan and plan not in snap.plan.split(" + "):
             snap.plan = " + ".join(filter(None, (snap.plan, plan)))
-        account = ""
-        if name == "Codex Пул":
-            pool_index += 1
-            account = f"Аккаунт {pool_index}"
         for window in windows:
             if account:
                 window.label = f"{window.label} · {account}"
