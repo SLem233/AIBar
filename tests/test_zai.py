@@ -42,4 +42,4 @@ def test_unrecognized_inventory_is_not_a_zero_balance(monkeypatch):
     monkeypatch.setattr(zai.requests, "get", lambda *args, **kwargs: Response({
         "code": 200, "success": True, "data": {"fiveHourResets": [{"available": None}]},
     }))
-    assert zai._reset_tickets(zai.HOSTS["global"], {}) == []
+    assert [t.count for t in zai._reset_tickets(zai.HOSTS["global"], {})] == [None, None]

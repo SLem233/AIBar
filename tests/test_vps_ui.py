@@ -1,6 +1,6 @@
 """Оба всплывающих окна, заполнение сетки и перенос точки в мини-режиме."""
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -35,6 +35,20 @@ def row(name="alpha", due=False, reading=Reading("OK", 100, 64)):
 
 def snap(name, value):
     return ProviderSnapshot(provider=name, windows=[RateWindow("Неделя", value)])
+
+
+def test_settings_show_all_tabs_including_appearance_without_scrolling(app):
+    from aibar.ui.settings import SettingsDialog
+    dialog = SettingsDialog({})
+    dialog.show()
+    app.processEvents()
+    bar = dialog.tabs.tabBar()
+    assert bar.tabText(bar.count()-1) == "Вид"
+    assert bar.tabRect(bar.count()-1).right() < bar.width()
+    dialog.tabs.setCurrentWidget(dialog.renewal_priority.parentWidget())
+    app.processEvents()
+    assert bar.tabRect(0).left() >= 0
+    dialog.close()
 
 
 @pytest.mark.parametrize("window", [HoverPanel, DashboardWindow])
@@ -141,15 +155,59 @@ def test_open_panel_retains_height_when_ssh_readings_arrive(app):
     original_height = panel.height()
     original_cells = panel.vps.cards.copy()
     for cpu in (7, 45, 0):
-        panel.update_vps([row(str(i), reading=Reading("OK", cpu, 25)) for i in range(5)])
+        panel.update_vps([row(str(i), reading=Reading("OK", cpu, 25, 100-cpu)) for i in range(5)])
         for _ in range(4):
             app.processEvents()
         last = panel.vps.cards[-1]
         assert panel.vps.cards == original_cells
         assert panel.vps.cards[0].cpu.text() == f"CPU {cpu}%"
+        assert panel.vps.cards[0].disk.text() == f"HDD {100-cpu}%"
+        assert panel.vps.cards[0].disk_bar.value() == 100-cpu
         assert panel.height() == original_height
         assert last.mapTo(panel, last.rect().bottomLeft()).y() < panel.footer.y()
         assert panel.scroll.verticalScrollBar().maximum() == 0
+    panel.close()
+
+
+def test_disk_usage_cleared_when_unavailable_and_fits_three_columns(app):
+    panel = HoverPanel()
+    panel.update_vps([row(str(i), reading=Reading("OK", 100, 100, 100)) for i in range(5)])
+    panel.show()
+    app.processEvents()
+    first = panel.vps.cards[0]
+    assert first.disk.text() == "HDD 100%"
+    assert first.disk.width() >= first.disk.fontMetrics().horizontalAdvance(first.disk.text())
+    assert first.disk_bar.isVisible() and first.disk_bar.width() > 20
+    assert panel.vps.cards[2].y() == first.y()
+    assert panel.vps.width() == panel.scroll.viewport().width()
+    assert panel.scroll.horizontalScrollBar().maximum() == 0
+    assert first.disk.geometry().bottom() < first.height()
+    panel.update_vps([row(str(i), reading=Reading("Down")) for i in range(5)])
+    app.processEvents()
+    assert first.disk.text() == "HDD —" and first.disk_bar.isHidden()
+    panel.close()
+
+
+@pytest.mark.parametrize("window", [HoverPanel, DashboardWindow])
+def test_reopening_does_not_shrink_subscriptions_or_vps_to_size_hint(app, window):
+    panel = window()
+    panel.update_snapshots([snap(str(i), 25) for i in range(5)])
+    panel.update_vps([row(str(i)) for i in range(5)])
+    panel.show()
+    app.processEvents()
+    for status in ("Down", "OK", "Down"):
+        panel.update_vps([row(str(i), reading=Reading(status)) for i in range(5)])
+        app.processEvents()
+        panel.hide()
+        panel.fit_to_screen()
+        panel.show()
+        for _ in range(3):
+            app.processEvents()
+        width = panel.scroll.viewport().width()
+        assert panel._cards_host.width() == width
+        assert panel._cards["0"].width() == width
+        assert panel.vps.width() == width
+        assert panel.vps.cards[2].geometry().right() == width - 1
     panel.close()
 
 
@@ -174,3 +232,31 @@ def test_mini_dot_follows_first_visible_and_clears_after_renewal(app):
     assert a.payment_dot.isHidden() and widget.panel.vps.isHidden()
     widget.panel.deleteLater()
     widget.deleteLater()
+
+
+def test_sorting_keeps_vps_below_cards_and_dot_on_first_visible_subscription(app):
+    widget = DesktopWidget()
+    widget.set_mode("mini")
+    widget.set_mini_threshold(0)
+    widget.renewal_priority = True
+    today = date.today()
+    snaps = [
+        ProviderSnapshot(name, windows=[RateWindow("Неделя", 75)],
+                         extra={"Продление": (today + timedelta(days=days)).isoformat()})
+        for name, days in (("A", 3), ("B", 1))
+    ]
+    widget.update_vps([VpsStatus(Server(f"Demo{i}", "192.0.2.1", today),
+                                 Reading("OK", 14, 25, 100), True) for i in range(5)])
+    panel = widget.panel
+    for enabled, first, last in [(True, "B", "A"), (False, "A", "B")]:
+        widget.renewal_priority = enabled
+        widget.update_snapshots(snaps)
+        widget._reposition_panel()
+        panel.show()
+        app.processEvents()
+        assert not widget._tiles[first].payment_dot.isHidden()
+        assert widget._tiles[last].payment_dot.isHidden()
+        assert panel._cards[first].y() < panel._cards[last].y() < panel.vps.y()
+        assert panel.vps.width() == panel.scroll.viewport().width()
+        assert panel.vps.cards[2].disk.text() == "HDD 100%"
+        panel.hide()

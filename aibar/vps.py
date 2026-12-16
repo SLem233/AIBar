@@ -2,7 +2,7 @@
 
 import re
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date, datetime
 from ipaddress import ip_address
@@ -81,7 +81,8 @@ def read_registry(path: Path) -> dict[str, Server | None] | None:
 class VpsMonitor(QObject):
     changed = Signal(list)
     _imported = Signal(list)
-    _finished = Signal(object)  # ключи Server не преобразуются в строковый QVariantMap
+    _measured = Signal(object, object)
+    _finished = Signal()
 
     def __init__(self, cfg: dict):
         super().__init__()
@@ -94,6 +95,7 @@ class VpsMonitor(QObject):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.tick)
         self._imported.connect(self._save)
+        self._measured.connect(self._update_reading)
         self._finished.connect(self._finish)
 
     def start(self, now: datetime | None = None) -> None:
@@ -129,7 +131,6 @@ class VpsMonitor(QObject):
         threading.Thread(target=self._fetch, args=(path, self.servers), daemon=True).start()
 
     def _fetch(self, path, servers):
-        online = {}
         try:
             records = read_registry(Path(path)) if path else None
             if records is not None:
@@ -146,21 +147,30 @@ class VpsMonitor(QObject):
                 return probe(server.ip, profiles.get(server.name, default))
 
             with ThreadPoolExecutor(max_workers=5) as pool:
-                online = dict(zip(servers, pool.map(measure, servers)))
+                pending = {pool.submit(measure, server): server for server in servers}
+                for future in as_completed(pending):
+                    try:
+                        reading = future.result()
+                    except (OSError, RuntimeError, TypeError, ValueError):
+                        reading = Reading("SSH")
+                    self._measured.emit(pending[future], reading)
         finally:
-            self._finished.emit(online)
+            self._finished.emit()
 
     def _save(self, servers: list[Server]) -> None:
         # Любые изменения настроек и запись конфига выполняются в потоке Qt.
         self.servers = servers
+        self._online = {s: self._online[s] for s in servers if s in self._online}
         self.cfg["vps_servers"] = [server.as_dict() for server in servers]
         config.save(self.cfg)
         self._publish()
 
-    def _finish(self, online: dict) -> None:
-        self.busy = False
-        self._online = online
+    def _update_reading(self, server: Server, reading: Reading) -> None:
+        self._online[server] = reading
         self._publish()
+
+    def _finish(self) -> None:
+        self.busy = False
         if self._pending_sync:
             self.poll()
 

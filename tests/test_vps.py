@@ -202,3 +202,26 @@ def test_incomplete_edit_preserves_due_date_and_adds_other_servers(app, registry
     monitor.start()
     wait_until(app, lambda: not monitor.busy)
     assert monitor.servers == [ALPHA, BETA]
+
+
+def test_slow_first_server_does_not_hold_back_other_metrics(app, registry, monkeypatch):
+    gate = Event()
+    def probe(ip, profile):
+        if ip == ALPHA.ip:
+            gate.wait(6)
+            return Reading("Down")
+        return Reading("OK", 5, 31)
+
+    monkeypatch.setattr(vps, "probe", probe)
+    monitor = VpsMonitor({"vps_registry_path": str(registry)})
+    reports = []
+    monitor.changed.connect(reports.append)
+    monitor.start()
+    try:
+        wait_until(app, lambda: len(reports[-1]) == 2 and reports[-1][1].reading is not None)
+        assert reports[-1][0].reading is None
+        assert reports[-1][1].reading == Reading("OK", 5, 31)
+    finally:
+        gate.set()
+        wait_until(app, lambda: not monitor.busy)
+    assert reports[-1][0].reading == Reading("Down")

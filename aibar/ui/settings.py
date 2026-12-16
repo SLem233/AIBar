@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from .. import theme
 from ..codex_login import start_login
 from ..providers import PROVIDER_HINTS, PROVIDERS
+from ..providers.base import parse_user_date
 from .pool_billing import PoolBillingTab, renewal_fields
 
 ZAI_REGIONS = [("global", "Global (api.z.ai)"), ("bigmodel-cn", "BigModel CN")]
@@ -81,6 +82,7 @@ class SettingsDialog(QDialog):
         tabs.addTab(self.pool, "Codex Пул")
         tabs.addTab(self._keys_tab(cfg), "Ключи")
         tabs.addTab(self._billing_tab(cfg), "Подписки и бюджет")
+        tabs.addTab(self._appearance_tab(cfg), "Вид")
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -89,8 +91,38 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(tabs)
         layout.addWidget(buttons)
+        # Qt по умолчанию оставляет крайние вкладки за стрелками прокрутки.
+        tabs.ensurePolished()
+        tabs.setMinimumWidth(tabs.tabBar().sizeHint().width() + 4)
 
     # ---- tabs -----------------------------------------------------------
+    def _appearance_tab(self, cfg: dict) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self.renewal_priority = QCheckBox("Сортировать и выделять ближайшие продления")
+        self.renewal_priority.setChecked(cfg.get("renewal_priority") is True)
+        layout.addWidget(self.renewal_priority)
+        hint = QLabel(
+            "Ближайшее продление будет первым в виджете и на панели. "
+            "Жёлтый цвет за 3 дня, оранжевый за 2, красный за день и в день продления."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {theme.TEXT_MUTED};")
+        layout.addWidget(hint)
+        self.ticket_actions = QCheckBox("Разрешить ручной сброс лимитов через OpenCodex")
+        self.ticket_actions.setChecked(cfg.get("ticket_actions") is True)
+        layout.addWidget(self.ticket_actions)
+        ticket_hint = QLabel(
+            "В «Codex Пул» и Grok нажмите на билет и подтвердите расход. "
+            "Требуется совместимая версия OpenCodex. Если опция выключена, "
+            "значок только показывает количество билетов."
+        )
+        ticket_hint.setWordWrap(True)
+        ticket_hint.setStyleSheet(f"color: {theme.TEXT_MUTED};")
+        layout.addWidget(ticket_hint)
+        layout.addStretch()
+        return page
+
     def _providers_tab(self, cfg: dict) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -177,9 +209,7 @@ class SettingsDialog(QDialog):
         self.zai_region = QComboBox()
         for value, label in ZAI_REGIONS:
             self.zai_region.addItem(label, value)
-        self.zai_region.setCurrentIndex(
-            max(0, [v for v, _ in ZAI_REGIONS].index(cfg.get("zai_region", "global")))
-        )
+        self.zai_region.setCurrentIndex(max(0, self.zai_region.findData(cfg.get("zai_region", "global"))))
         self.opencode_cookie = QLineEdit(cfg.get("opencode_cookie") or "")
         self.opencode_cookie.setEchoMode(QLineEdit.Password)
         self.opencode_cookie.setPlaceholderText("Cookie: auth=… (DevTools на opencode.ai)")
@@ -234,10 +264,14 @@ class SettingsDialog(QDialog):
         page = QWidget()
         form = QFormLayout(page)
 
+        self._billing_page = page
+        self._billing_dates = []
+
         def renewal_row(prefix: str) -> QWidget:
             date_edit, period = renewal_fields(
                 cfg.get(f"{prefix}_renewal_date") or "", cfg.get(f"{prefix}_renewal_period") or "month"
             )
+            self._billing_dates.append(date_edit)
             setattr(self, f"{prefix}_renewal_date", date_edit)
             setattr(self, f"{prefix}_renewal_period", period)
             box = QWidget()
@@ -287,6 +321,10 @@ class SettingsDialog(QDialog):
         self.interval.setSuffix(" мин")
         self.interval.setValue(max(1, int(cfg.get("refresh_seconds", 300)) // 60))
         form.addRow("Интервал опроса:", self.interval)
+        self._billing_error = QLabel("Проверьте дату. Введите дату в формате дд.мм.гггг.")
+        self._billing_error.setStyleSheet(f"color: {theme.WARNING};")
+        self._billing_error.hide()
+        form.addRow(self._billing_error)
         return page
 
     # ---- result ---------------------------------------------------------
@@ -294,6 +332,14 @@ class SettingsDialog(QDialog):
         if not self.pool.valid():
             self.tabs.setCurrentWidget(self.pool)
             return
+        for edit in self._billing_dates:
+            text = edit.text().strip()
+            if text and not parse_user_date(text):
+                self.tabs.setCurrentWidget(self._billing_page)
+                self._billing_error.show()
+                edit.setFocus()
+                edit.selectAll()
+                return
         super().accept()
 
     def apply_to(self, cfg: dict) -> dict:
@@ -320,4 +366,6 @@ class SettingsDialog(QDialog):
             cfg[f"{prefix}_renewal_date"] = getattr(self, f"{prefix}_renewal_date").text().strip()
             cfg[f"{prefix}_renewal_period"] = getattr(self, f"{prefix}_renewal_period").currentData()
         cfg["refresh_seconds"] = self.interval.value() * 60
+        cfg["renewal_priority"] = self.renewal_priority.isChecked()
+        cfg["ticket_actions"] = self.ticket_actions.isChecked()
         return cfg

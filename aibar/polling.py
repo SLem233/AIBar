@@ -23,6 +23,22 @@ from . import codex_cache
 
 # Дольше этого срока старые проценты — уже не «последнее известное», а вымысел.
 STALE_MAX_AGE_SECONDS = 6 * 3600
+_MANUAL_DATES = {"Claude": "claude", "Cursor": "cursor", "Z.ai": "zai", "Kimi": "kimi",
+                 "Grok": "grok", "Copilot": "copilot", "Tavily": "tavily"}
+
+
+def _with_renewals(snap: ProviderSnapshot, cfg: dict) -> ProviderSnapshot:
+    """Billing settings are local. Never freeze them with stale provider data."""
+    if prefix := _MANUAL_DATES.get(snap.provider):
+        extra = dict(snap.extra)
+        extra.pop("Продление", None)
+        if due := subscription_renewal(cfg, prefix):
+            extra["Продление"] = due
+        return replace(snap, extra=extra)
+    if snap.provider == "Codex Пул" and snap.pool_accounts:
+        snap = replace(snap, extra=dict(snap.extra))
+        add_renewals(snap, cfg)
+    return snap
 
 
 def _paused(name: str, last_good: ProviderSnapshot | None) -> ProviderSnapshot:
@@ -40,7 +56,7 @@ def _stale(
     if last_good is None or not last_good.windows:
         return snap  # ничего удачного ещё не приходило — рисовать нечего
     now = now or datetime.now(timezone.utc)
-    if (now - last_good.fetched_at).total_seconds() > STALE_MAX_AGE_SECONDS:
+    if not 0 <= (now - last_good.fetched_at).total_seconds() <= STALE_MAX_AGE_SECONDS:
         return snap
     return replace(
         snap,
@@ -84,7 +100,8 @@ def poll_all(
         if name not in last_good and (saved := codex_cache.load(name, key)):
             last_good[name] = saved
         if blocked and name in GATED_PROVIDERS:
-            snapshots.append(_historical(_paused(name, last_good.get(name)), key))
+            paused = _paused(name, last_good.get(name))
+            snapshots.append(_with_renewals(_historical(paused, key), cfg))
             continue
         try:
             # Keep detailed native Codex/Z.ai readings when available.
@@ -93,10 +110,6 @@ def poll_all(
                 snap = registry[name](cfg)
                 if snap.error and name in proxy:
                     snap = proxy[name]
-            if snap is proxy.get(name) and name in ("Claude", "Grok", "Z.ai"):
-                prefix = {"Claude": "claude", "Grok": "grok", "Z.ai": "zai"}[name]
-                if renewal := subscription_renewal(cfg, prefix):
-                    snap.extra["Продление"] = renewal
         except Exception:  # do not expose exception details from a credentialed request
             snap = proxy.get(name) or ProviderSnapshot(provider=name, error="Не удалось прочитать квоты")
         if guard.is_geo_block(name, snap.http_status):
@@ -113,12 +126,7 @@ def poll_all(
             snap.profile_key = key
             last_good[name] = snap
             codex_cache.save(snap)
-        if name == "Codex Пул" and snap.pool_accounts:
-            # В истории храним только ответ поставщика. При сбое пользователь
-            # может изменить дату независимо от последней успешной проверки квот.
-            snap = replace(snap, extra=dict(snap.extra))
-            add_renewals(snap, cfg)
-        snapshots.append(_historical(snap, key))
+        snapshots.append(_with_renewals(_historical(snap, key), cfg))
     return snapshots
 
 

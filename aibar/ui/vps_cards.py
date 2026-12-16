@@ -4,7 +4,9 @@ from html import escape
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontMetrics
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QSizePolicy, QVBoxLayout, QWidget,
+)
 
 from .. import theme
 from ..vps import VpsStatus
@@ -47,7 +49,7 @@ class VpsCard(QFrame):
     def __init__(self, item: VpsStatus | None, title_width: int):
         super().__init__()
         self.setObjectName("vpsCard")
-        self.setFixedHeight(70)
+        self.setFixedHeight(86)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(7, 5, 7, 5)
         layout.setSpacing(1)
@@ -71,9 +73,22 @@ class VpsCard(QFrame):
         self.paid.setStyleSheet("font-size: 11px;")
         self._row(self.status, self.paid)
         self.cpu, self.ram = QLabel(), QLabel()
-        for label in (self.cpu, self.ram):
+        self.disk = QLabel()
+        self.disk_bar = QProgressBar()
+        # Полоса занимает остаток строки, без стандартного резерва под текст Qt.
+        self.disk_bar.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.disk_bar.setRange(0, 100)
+        self.disk_bar.setTextVisible(False)
+        self.disk_bar.setFixedHeight(4)
+        self.disk_bar.setAccessibleName("Заполнение системного раздела /")
+        for label in (self.cpu, self.ram, self.disk):
             label.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 10px;")
         self._row(self.cpu, self.ram)
+        disk_row = QHBoxLayout()
+        disk_row.setSpacing(7)
+        disk_row.addWidget(self.disk)
+        disk_row.addWidget(self.disk_bar, 1)
+        layout.addLayout(disk_row)
         self.update_status(item)
 
     def update_status(self, item: VpsStatus):
@@ -88,6 +103,19 @@ class VpsCard(QFrame):
         self.paid.setToolTip("Оплачено до " + self.paid.text())
         self.cpu.setText("CPU " + percent(reading.cpu if reading else None))
         self.ram.setText("RAM " + percent(reading.ram if reading else None))
+        disk = reading.disk if reading else None
+        self.disk.setText("HDD " + percent(disk))
+        hint = "Заполнение системного раздела /" if disk is not None else "Нет данных о разделе /"
+        self.disk.setToolTip(hint)
+        self.disk_bar.setToolTip(hint)
+        self.disk_bar.setVisible(disk is not None)
+        if disk is not None:
+            self.disk_bar.setValue(disk)
+            color = RED if disk >= 90 else theme.WARNING if disk >= 80 else theme.SESSION
+            self.disk_bar.setStyleSheet(
+                f"QProgressBar {{ background: {theme.TRACK}; border: none; border-radius: 2px; }}"
+                f"QProgressBar::chunk {{ background: {color}; border-radius: 2px; }}"
+            )
 
     def _row(self, left, right):
         row = QHBoxLayout()

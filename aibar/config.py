@@ -2,6 +2,7 @@
 
 import json
 import os
+import tempfile
 from pathlib import Path
 
 from .providers.codex_pool import cache_path
@@ -23,6 +24,8 @@ DEFAULTS = {
     "widget_mode": "full",  # full | mini (mini: only providers near the limit)
     # сворачивать виджет за край экрана, когда он к этому краю прижат
     "widget_autohide": False,
+    "renewal_priority": False,  # sort by renewal and highlight the last 3 days
+    "ticket_actions": False,  # разрешить сброс только после подтверждения
     "mini_threshold": 70,  # percent that qualifies a provider for mini mode
     "zai_api_key": "",
     "zai_region": "global",  # global | bigmodel-cn
@@ -68,9 +71,13 @@ def _migrate(data: dict) -> dict:
 
     for prefix in ("claude", "zai", "tavily"):
         day = data.pop(f"{prefix}_billing_day", 0) or 0
-        if 1 <= int(day) <= 31 and not data.get(f"{prefix}_renewal_date"):
+        try:
+            day = int(day)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if 1 <= day <= 31 and not data.get(f"{prefix}_renewal_date"):
             candidate = date.today()
-            while candidate.day != int(day):  # next occurrence of that day
+            while candidate.day != day:  # next occurrence of that day
                 candidate += timedelta(days=1)
             data[f"{prefix}_renewal_date"] = candidate.strftime("%d.%m.%Y")
 
@@ -96,13 +103,31 @@ def load() -> dict:
     try:
         # utf-8-sig: tolerate a BOM if the file was edited by external tools
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (OSError, ValueError):
         data = {}
+    if not isinstance(data, dict):
+        data = {}
+    if "providers" in data:
+        names = data["providers"]
+        data["providers"] = list(dict.fromkeys(n for n in names if isinstance(n, str))) if isinstance(names, list) else []
+    interval = data.get("refresh_seconds")
+    if type(interval) is not int or not 1 <= interval <= 86400:
+        data.pop("refresh_seconds", None)
+    geometry = data.get("widget_geometry")
+    if not (isinstance(geometry, list) and len(geometry) == 4
+            and all(type(n) is int and abs(n) < 2**31 for n in geometry)):
+        data.pop("widget_geometry", None)
     return {**DEFAULTS, **_migrate(data)}
 
 
 def save(config: dict) -> None:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    CONFIG_PATH.write_text(
-        json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    # Do not truncate the user's settings on a failed or interrupted save.
+    tmp = tempfile.NamedTemporaryFile(dir=CONFIG_DIR, mode="w", encoding="utf-8", delete=False)
+    path = Path(tmp.name)
+    try:
+        with tmp:
+            json.dump(config, tmp, ensure_ascii=False, indent=2)
+        path.replace(CONFIG_PATH)  # closed first, as required on Windows
+    finally:
+        path.unlink(missing_ok=True)

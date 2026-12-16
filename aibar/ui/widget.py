@@ -12,6 +12,7 @@ from ..vps import VpsStatus
 from .badges import UpdateBadge, VpnBadge
 from .edge_collapse import EdgeCollapse, docked_edge, flush_pos
 from .hover_panel import WIDGET_FLAGS, HoverPanel
+from .renewals import ordered_by_renewal
 from .tiles import GaugeTile, soonest_countdown
 from .topmost import TopmostKeeper
 
@@ -54,6 +55,7 @@ class DesktopWidget(QWidget):
         self._tiles: dict[str, GaugeTile] = {}
         self._context_menu: QMenu | None = None
         self._snapshots: list[ProviderSnapshot] = []
+        self.renewal_priority = False
         self._mode = "full"  # full | mini
         self._vps_due = False
         self._mini_threshold = 70.0
@@ -105,20 +107,27 @@ class DesktopWidget(QWidget):
         self.topmost = TopmostKeeper(self, self.panel)
         self.collapse.collapsed.connect(self.topmost.reassert)
 
-    # ---- data -----------------------------------------------------------
     def update_snapshots(self, snapshots: list[ProviderSnapshot]) -> None:
-        for snap in snapshots:
+        if self.renewal_priority:
+            snapshots = ordered_by_renewal(snapshots)
+        layout = self._tiles_layout()
+        for index, snap in enumerate(snapshots):
             tile = self._tiles.get(snap.provider)
             if tile is None:
                 tile = GaugeTile(snap.provider)
                 self._tiles[snap.provider] = tile
-                self._tiles_layout().addWidget(tile, stretch=1)
-            tile.update_snapshot(snap)
+                layout.addWidget(tile, stretch=1)
+            if layout.indexOf(tile) != index:
+                layout.removeWidget(tile)
+                layout.insertWidget(index, tile, stretch=1)
+            tile.update_snapshot(snap, renewal_priority=self.renewal_priority)
+        order = {snap.provider: index for index, snap in enumerate(snapshots)}
+        self._tiles = dict(sorted(self._tiles.items(), key=lambda item: order.get(item[0], len(order))))
         self._snapshots = snapshots
         self.vpn_badge.setVisible(any(s.paused for s in snapshots))
         self._record_activity(snapshots)
         self._apply_visibility()
-        # the hover panel always shows every provider, regardless of mode
+        self.panel.renewal_priority = self.renewal_priority
         self.panel.update_snapshots(snapshots)
 
     def update_vps(self, items: list[VpsStatus]) -> None:
@@ -140,7 +149,6 @@ class DesktopWidget(QWidget):
     def set_update_available(self, version: str) -> None:
         self.update_badge.show_version(version)
 
-    # ---- ориентация ------------------------------------------------------
     @property
     def is_horizontal(self) -> bool:
         return self._horizontal
@@ -233,7 +241,6 @@ class DesktopWidget(QWidget):
             self._reposition_panel()
             self.panel.show()
 
-    # ---- mini mode -------------------------------------------------------
     def set_mode(self, mode: str) -> None:
         self._mode = mode if mode in ("full", "mini") else "full"
         self._apply_visibility()
@@ -297,7 +304,6 @@ class DesktopWidget(QWidget):
             tile.setVisible(name in visible)
             tile.payment_dot.setVisible(self._mode == "mini" and self._vps_due and name == first)
 
-    # ---- painting -------------------------------------------------------
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
@@ -445,7 +451,6 @@ class DesktopWidget(QWidget):
         self.collapse.notify_activity()
         menu.popup(event.globalPos())
 
-    # ---- hover panel ----------------------------------------------------
     def enterEvent(self, event) -> None:
         self.collapse.notify_activity()
         # свёрнутый виджет сначала выезжает обратно — панель ждёт до этого
@@ -476,7 +481,6 @@ class DesktopWidget(QWidget):
         y = max(y, screen.top() + 8)
         self.panel.move(x, y)
 
-    # ---- geometry persistence -------------------------------------------
     def moveEvent(self, event) -> None:
         # позиции свёрнутого виджета временные — храним «жилую», у края
         if not self.collapse.busy:

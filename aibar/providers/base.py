@@ -3,7 +3,7 @@
 import base64
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 
 @dataclass
@@ -36,12 +36,39 @@ class RateWindow:
 class ResetTickets:
     """A provider-reported count of manual resets for one account or window."""
 
-    count: int
+    count: int | None  # None: this source could not verify the balance
     label: str = ""
+    account_ref: str = field(default="", repr=False)
+    # Transient fingerprint of the displayed account (Codex) or coupon (Grok).
+    target_digest: str = field(default="", repr=False)
 
 
 def ticket_count(value: object) -> int | None:
     return value if type(value) is int and value >= 0 else None
+
+
+def grant_count(program: dict, *, cli: bool = False) -> int | None:
+    """Count usable Claude grants. A malformed inventory is not an empty one."""
+    if program.get("eligible") is False:
+        return 0
+    grants = program.get("grants")
+    if program.get("eligible") is not True or not isinstance(grants, list):
+        return None
+    total = 0
+    for grant in grants:
+        if not isinstance(grant, dict):
+            return None
+        usable = grant.get("usableNow" if cli else "usable_now")
+        left = ticket_count(grant.get("resetsLeft" if cli else "resets_left"))
+        if type(usable) is not bool or left is None:
+            return None
+        if not usable or grant.get("paused"):
+            continue
+        if (grant.get("useRequiresLimit" if cli else "use_requires_limit")
+                and program.get("atLimit" if cli else "at_limit") is not True):
+            continue
+        total += left
+    return total
 
 
 @dataclass(frozen=True)
@@ -92,7 +119,7 @@ class ProviderSnapshot:
 
 
 def parse_iso8601(value: str | None) -> datetime | None:
-    if not value:
+    if not isinstance(value, str) or not value:
         return None
     try:
         dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -108,7 +135,7 @@ def parse_unix(value: int | float | None) -> datetime | None:
         return None
     try:
         return datetime.fromtimestamp(float(value), tz=timezone.utc)
-    except (ValueError, OSError, OverflowError):
+    except (TypeError, ValueError, OSError, OverflowError):
         return None
 
 
@@ -133,13 +160,30 @@ def add_months(dt: datetime, months: int) -> datetime:
 
 def parse_user_date(raw: str) -> datetime | None:
     """Parse a user-entered date (dd.mm.yyyy, yyyy-mm-dd or dd.mm.yy)."""
-    raw = (raw or "").strip()
+    if not isinstance(raw, str):
+        return None
+    raw = raw.strip()
     for fmt in ("%d.%m.%Y", "%Y-%m-%d", "%d.%m.%y"):
         try:
             return datetime.strptime(raw, fmt).replace(tzinfo=timezone.utc)
         except ValueError:
             continue
     return None
+
+
+def next_renewal(raw: str, period: str, today: date | None = None) -> str:
+    """Сохраняем день исходной даты после коротких месяцев и показываем оплату сегодня."""
+    anchor = parse_user_date(raw)
+    if not anchor:
+        return ""
+    today = today or date.today()
+    step = PERIOD_MONTHS.get(str(period), 1)
+    distance = (today.year - anchor.year) * 12 + today.month - anchor.month
+    months = max(0, distance // step) * step
+    candidate = add_months(anchor, months)
+    if candidate.date() < today:
+        candidate = add_months(anchor, months + step)
+    return candidate.strftime("%d.%m.%Y")
 
 
 def subscription_renewal(cfg: dict | None, prefix: str) -> str:
@@ -149,16 +193,10 @@ def subscription_renewal(cfg: dict | None, prefix: str) -> str:
     date (<prefix>_renewal_date) and cycle (<prefix>_renewal_period:
     month/quarter/year); past dates roll forward by the cycle automatically.
     """
-    dt = parse_user_date(str((cfg or {}).get(f"{prefix}_renewal_date") or ""))
-    if dt is None:
-        return ""
-    months = PERIOD_MONTHS.get((cfg or {}).get(f"{prefix}_renewal_period") or "month", 1)
-    now = datetime.now(timezone.utc)
-    for _ in range(600):  # bounded roll-forward
-        if dt >= now:
-            break
-        dt = add_months(dt, months)
-    return format_date(dt)
+    return next_renewal(
+        str((cfg or {}).get(f"{prefix}_renewal_date") or ""),
+        (cfg or {}).get(f"{prefix}_renewal_period") or "month",
+    )
 
 
 def looks_like_api_key(value: str) -> bool:
@@ -171,11 +209,14 @@ def looks_like_api_key(value: str) -> bool:
 
 def decode_jwt_payload(token: str) -> dict:
     """Decode a JWT payload without verifying the signature."""
+    if not isinstance(token, str):
+        return {}
     parts = token.split(".")
     if len(parts) < 2:
         return {}
     payload = parts[1] + "=" * (-len(parts[1]) % 4)
     try:
-        return json.loads(base64.urlsafe_b64decode(payload))
+        claims = json.loads(base64.urlsafe_b64decode(payload))
+        return claims if isinstance(claims, dict) else {}
     except (ValueError, json.JSONDecodeError):
         return {}

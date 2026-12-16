@@ -2,10 +2,16 @@
 
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-COMMAND = "head -n 1 /proc/stat; sleep 1; head -n 1 /proc/stat; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo"
+WINDOWS = sys.platform == "win32"
+COMMAND = (
+    "head -n 1 /proc/stat; sleep 1; head -n 1 /proc/stat; "
+    "grep -E '^(MemTotal|MemAvailable):' /proc/meminfo; "
+    "printf 'DiskRoot: '; LC_ALL=C df -P / | awk 'NR==2 {print $5}'"
+)
 
 
 @dataclass(frozen=True)
@@ -13,6 +19,7 @@ class Reading:
     status: str
     cpu: int | None = None
     ram: int | None = None
+    disk: int | None = None
 
 
 def parse_metrics(text: str) -> Reading:
@@ -34,12 +41,17 @@ def parse_metrics(text: str) -> Reading:
     available = int(memory.get("MemAvailable", -1))
     if total and 0 <= available <= total:
         ram = round(100 * (total - available) / total)
-    return Reading("OK", cpu, ram)
+    match = re.search(r"(?m)^DiskRoot:[ \t]*(\d{1,3})%[ \t\r]*$", text)
+    disk = int(match[1]) if match and int(match[1]) <= 100 else None
+    return Reading("OK", cpu, ram, disk)
 
 
 def probe(ip: str, profile: dict) -> Reading:
+    # На OpenSSH_for_Windows 8.1 подключение может занимать весь ConnectTimeout
+    # даже при успешном ответе. Время сеанса ограничиваем снаружи.
+    connect_timeout = 0 if WINDOWS else 5
     args = [
-        "ssh", "-nT", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+        "ssh", "-nT", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={connect_timeout}",
         "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
         "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes",
         "-o", "PreferredAuthentications=publickey",
@@ -50,23 +62,30 @@ def probe(ip: str, profile: dict) -> Reading:
         args.extend(["-p", str(profile["port"])])
     if profile.get("identity"):
         args.extend(["-o", "IdentitiesOnly=yes", "-i", str(Path(profile["identity"]).expanduser())])
-    try:
-        result = subprocess.run(
-            [*args, ip, COMMAND], capture_output=True, timeout=12,
-            encoding="utf-8", errors="replace",
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    except subprocess.TimeoutExpired:
-        return Reading("Down")
-    except OSError:
-        return Reading("SSH")
-    if result.returncode == 0:
-        return parse_metrics(result.stdout)
-    error = result.stderr.lower()
+    for _ in range(2):
+        try:
+            result = subprocess.run(
+                [*args, ip, COMMAND], capture_output=True, timeout=15,
+                encoding="utf-8", errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except subprocess.TimeoutExpired:
+            continue
+        except OSError:
+            return Reading("SSH")
+        if result.returncode == 0:
+            return parse_metrics(result.stdout)
+        error = result.stderr.lower()
+        if "timed out" not in error:
+            return _failure(error)
+    return Reading("Down")
+
+
+def _failure(error: str) -> Reading:
     if "host key" in error or "host identification has changed" in error:
         return Reading("Ключ")
     if "permission denied" in error:
         return Reading("Вход")
-    if any(reason in error for reason in ("timed out", "refused", "unreachable", "no route")):
+    if any(reason in error for reason in ("refused", "unreachable", "no route")):
         return Reading("Down")
     return Reading("SSH")

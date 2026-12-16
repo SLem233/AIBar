@@ -73,6 +73,7 @@ def _token_label(minutes: int | None) -> str:
 
 
 def _reset_tickets(host: str, headers: dict) -> list[ResetTickets]:
+    inventory: dict = {}
     try:
         response = requests.get(
             host + RESET_INVENTORY_PATH,
@@ -82,21 +83,21 @@ def _reset_tickets(host: str, headers: dict) -> list[ResetTickets]:
             allow_redirects=False,
         )
         body = response.json() if response.status_code == 200 else None
+        if (isinstance(body, dict) and body.get("success") is True and
+                body.get("code") == 200 and isinstance(body.get("data"), dict)):
+            inventory = body["data"]
     except (requests.RequestException, ValueError):
-        return []
-    if not isinstance(body, dict) or body.get("success") is not True or body.get("code") != 200:
-        return []
-    inventory = body.get("data")
-    if not isinstance(inventory, dict):
-        return []
+        pass
 
     tickets = []
     for key, label in (("fiveHourResets", "5 часов"), ("weekResets", "Неделя")):
         rows = inventory.get(key)
+        count = None
         if isinstance(rows, list) and all(
             isinstance(row, dict) and type(row.get("available")) is bool for row in rows
         ):
-            tickets.append(ResetTickets(sum(row["available"] for row in rows), label))
+            count = sum(row["available"] for row in rows)
+        tickets.append(ResetTickets(count, label))
     return tickets
 
 
@@ -147,6 +148,8 @@ def fetch(cfg: dict | None = None) -> ProviderSnapshot:
     token_limits = []
     tools_limit = None  # TIME_LIMIT: monthly Web Search / Reader / Zread quota
     for raw in data.get("limits") or []:
+        if not isinstance(raw, dict) or raw.get("type") not in ("TOKENS_LIMIT", "TIME_LIMIT"):
+            continue
         percent = _used_percent(raw)
         if percent is None:
             continue

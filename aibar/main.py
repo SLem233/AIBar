@@ -18,6 +18,7 @@ from .update import UpdateChecker
 from .vps import VpsMonitor
 from .providers.base import ProviderSnapshot
 from .ui import DashboardWindow, DesktopWidget
+from .ui.reset_action import controller as reset_controller
 from .ui.settings import SettingsDialog
 
 INTERVAL_CHOICES = [(60, "1 минута"), (300, "5 минут"), (900, "15 минут")]
@@ -33,6 +34,7 @@ class UsagePoller(QObject):
         super().__init__(parent)
         self._cfg = cfg
         self._busy = False
+        self._refresh_after_busy = False
         self._generation = 0
         self._finished.connect(self._deliver)
         self._guard = GeoBlockGuard()
@@ -48,13 +50,25 @@ class UsagePoller(QObject):
         self._busy = True
         threading.Thread(target=self._fetch_all, args=(self._generation, dict(self._cfg)), daemon=True).start()
 
+    def refresh_after_reset(self) -> None:
+        if self._busy:
+            self._refresh_after_busy = True
+        else:
+            self.poll()
+
     def _fetch_all(self, generation: int, cfg: dict) -> None:
-        snapshots = poll_all(cfg, self._guard, self._last_good)
+        try:
+            snapshots = poll_all(cfg, self._guard, self._last_good)
+        except Exception:
+            # Release _busy, discard stale buttons and do not expose credentials.
+            snapshots = [ProviderSnapshot(name, error="Не удалось обновить данные")
+                         for name in cfg.get("providers") or [] if isinstance(name, str)]
         self._finished.emit(generation, snapshots)
 
     def _deliver(self, generation: int, snapshots: list) -> None:
         self._busy = False
-        if generation != self._generation:
+        if generation != self._generation or self._refresh_after_busy:
+            self._refresh_after_busy = False
             self.poll()
             return
         self.snapshots_ready.emit(snapshots)
@@ -84,6 +98,10 @@ def render_tray_icon(session: float | None, weekly: float | None) -> QIcon:
                 rect, 90 * 16, -int(min(percent, 100.0) / 100 * 360 * 16)
             )
 
+    if session is None and weekly is None:
+        painter.setPen(QPen(QColor(theme.TEXT_MUTED), 6))
+        painter.drawEllipse(QRectF(6, 6, size - 12, size - 12))
+        painter.drawLine(21, 32, 43, 32)
     if session is not None:
         painter.setPen(QColor(theme.TEXT_PRIMARY))
         font = QFont(theme.FONT_FAMILY, 14)
@@ -105,9 +123,11 @@ class AIBarApp:
         self.vps = VpsMonitor(self.cfg)
         self.poller = UsagePoller(self.cfg)
         self.poller.snapshots_ready.connect(self.on_snapshots)
+        reset_controller().refresh_requested.connect(self.poller.refresh_after_reset)
         self.dashboard.refresh_requested.connect(self.poller.poll)
 
         self.widget = DesktopWidget()
+        self._apply_display_options()
         self.widget.refresh_requested.connect(self.poller.poll)
         self.widget.settings_requested.connect(self.show_settings)
         self.widget.help_requested.connect(open_help)
@@ -211,6 +231,7 @@ class AIBarApp:
 
     def apply_settings(self, dialog: SettingsDialog) -> None:
         dialog.apply_to(self.cfg)
+        self._apply_display_options()
         config.save(self.cfg)
         self.poller.set_config(self.cfg)
         self.timer.start(self.cfg["refresh_seconds"] * 1000)
@@ -219,6 +240,13 @@ class AIBarApp:
         self.widget.clear_tiles()
         self.snapshots = []
         self.poller.poll()
+
+    def _apply_display_options(self) -> None:
+        enabled = self.cfg.get("renewal_priority") is True
+        self.dashboard.renewal_priority = enabled
+        self.widget.renewal_priority = enabled
+        for panel in (self.dashboard, self.widget.panel):
+            panel.ticket_actions = self.cfg.get("ticket_actions") is True
 
     def set_widget_mode(self, mode: str) -> None:
         self.cfg["widget_mode"] = mode
@@ -283,6 +311,8 @@ class AIBarApp:
             self.tray.setIcon(
                 render_tray_icon(worst.session_percent, worst.weekly_percent)
             )
+        else:
+            self.tray.setIcon(render_tray_icon(None, None))
         tooltip_lines = []
         for snap in snapshots:
             if snap.paused:

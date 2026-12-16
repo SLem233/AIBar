@@ -196,10 +196,12 @@ def _latest_credits_from_log(path: Path | None = None) -> dict | None:
     if not path.is_file():
         return None
     try:
-        raw = path.read_bytes()
+        with path.open("rb") as stream:
+            size = stream.seek(0, 2)
+            stream.seek(max(0, size - 262144))
+            chunk = stream.read(262144)
     except OSError:
         return None
-    chunk = raw[-262144:] if len(raw) > 262144 else raw
     last_any = None
     last_complete = None
     for line in chunk.decode("utf-8", errors="replace").splitlines():
@@ -209,7 +211,7 @@ def _latest_credits_from_log(path: Path | None = None) -> dict | None:
             obj = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if obj.get("msg") != "billing: fetched credits config":
+        if not isinstance(obj, dict) or obj.get("msg") != "billing: fetched credits config":
             continue
         ctx = obj.get("ctx")
         if not isinstance(ctx, dict) or not isinstance(ctx.get("config"), dict):
