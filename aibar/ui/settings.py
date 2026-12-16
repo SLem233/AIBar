@@ -20,12 +20,13 @@ from PySide6.QtWidgets import (
 from .. import theme
 from ..codex_login import start_login
 from ..providers import PROVIDER_HINTS, PROVIDERS
+from .pool_billing import PoolBillingTab, renewal_fields
 
 ZAI_REGIONS = [("global", "Global (api.z.ai)"), ("bigmodel-cn", "BigModel CN")]
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, cfg: dict, parent=None):
+    def __init__(self, cfg: dict, parent=None, *, pool_accounts=None):
         super().__init__(parent)
         self.setWindowTitle("AIBar — настройки")
         self.setMinimumWidth(440)
@@ -73,9 +74,11 @@ class SettingsDialog(QDialog):
             """
         )
 
-        tabs = QTabWidget()
+        self.tabs = tabs = QTabWidget()
         tabs.addTab(self._providers_tab(cfg), "Провайдеры")
         tabs.addTab(self._codex_tab(cfg), "Codex")
+        self.pool = PoolBillingTab(cfg, pool_accounts or [], self._checks["Codex Пул"])
+        tabs.addTab(self.pool, "Codex Пул")
         tabs.addTab(self._keys_tab(cfg), "Ключи")
         tabs.addTab(self._billing_tab(cfg), "Подписки и бюджет")
 
@@ -232,18 +235,9 @@ class SettingsDialog(QDialog):
         form = QFormLayout(page)
 
         def renewal_row(prefix: str) -> QWidget:
-            date_edit = QLineEdit(cfg.get(f"{prefix}_renewal_date") or "")
-            date_edit.setPlaceholderText("дд.мм.гггг")
-            date_edit.setToolTip(
-                "Дата ближайшего продления — API её не отдаёт. "
-                "Прошедшая дата сдвигается на период автоматически."
+            date_edit, period = renewal_fields(
+                cfg.get(f"{prefix}_renewal_date") or "", cfg.get(f"{prefix}_renewal_period") or "month"
             )
-            period = QComboBox()
-            for value, label in (("month", "месяц"), ("quarter", "квартал"), ("year", "год")):
-                period.addItem(label, value)
-            current = cfg.get(f"{prefix}_renewal_period") or "month"
-            if current in ("month", "quarter", "year"):
-                period.setCurrentIndex(["month", "quarter", "year"].index(current))
             setattr(self, f"{prefix}_renewal_date", date_edit)
             setattr(self, f"{prefix}_renewal_period", period)
             box = QWidget()
@@ -296,7 +290,14 @@ class SettingsDialog(QDialog):
         return page
 
     # ---- result ---------------------------------------------------------
+    def accept(self) -> None:
+        if not self.pool.valid():
+            self.tabs.setCurrentWidget(self.pool)
+            return
+        super().accept()
+
     def apply_to(self, cfg: dict) -> dict:
+        self.pool.apply_to(cfg)
         cfg["codex_email"] = self.codex_email.text().strip().casefold()
         cfg["codex_second_email"] = self.codex_second_email.text().strip().casefold()
         cfg["codex_home"] = self.codex_home.text().strip()

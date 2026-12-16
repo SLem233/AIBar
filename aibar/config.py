@@ -15,6 +15,7 @@ DEFAULTS = {
     "vps_servers": [],
     "vps_ssh": {},
     "providers": ["Claude", "Codex"],
+    "codex_pool_renewals": {},
     "widget_enabled": True,
     "widget_geometry": None,  # [x, y, w, h]
     # ряд вместо колонки: виджет разворачивается сам у верхнего и нижнего края

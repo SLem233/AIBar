@@ -201,7 +201,8 @@ class AIBarApp:
             self._settings_dialog.raise_()
             self._settings_dialog.activateWindow()
             return
-        dialog = SettingsDialog(self.cfg)
+        pool = next((s.pool_accounts for s in self.snapshots if s.provider == "Codex Пул"), [])
+        dialog = SettingsDialog(self.cfg, pool_accounts=pool)
         dialog.accepted.connect(lambda d=dialog: self.apply_settings(d))
         self._settings_dialog = dialog
         dialog.show()

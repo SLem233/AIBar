@@ -15,11 +15,11 @@ successfully fetched data, flagged with paused=True.
 from dataclasses import replace
 from datetime import datetime, timezone
 
-from . import codex_cache
-
 from .geoblock import GATED_PROVIDERS, GeoBlockGuard
 from .providers import PROVIDERS, codex, opencodex
 from .providers.base import ProviderSnapshot, subscription_renewal
+from .providers.pool_billing import add_renewals
+from . import codex_cache
 
 # Дольше этого срока старые проценты — уже не «последнее известное», а вымысел.
 STALE_MAX_AGE_SECONDS = 6 * 3600
@@ -45,6 +45,7 @@ def _stale(
     return replace(
         snap,
         windows=last_good.windows,
+        pool_accounts=last_good.pool_accounts,
         plan=snap.plan or last_good.plan,
         extra=snap.extra or last_good.extra,
         source=last_good.source,
@@ -112,6 +113,11 @@ def poll_all(
             snap.profile_key = key
             last_good[name] = snap
             codex_cache.save(snap)
+        if name == "Codex Пул" and snap.pool_accounts:
+            # В истории храним только ответ поставщика. При сбое пользователь
+            # может изменить дату независимо от последней успешной проверки квот.
+            snap = replace(snap, extra=dict(snap.extra))
+            add_renewals(snap, cfg)
         snapshots.append(_historical(snap, key))
     return snapshots
 

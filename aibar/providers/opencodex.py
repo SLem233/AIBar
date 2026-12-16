@@ -8,7 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .base import ProviderSnapshot, RateWindow, ResetTickets, parse_unix, ticket_count
+from .base import ProviderSnapshot, RateWindow, ResetTickets, parse_iso8601, parse_unix, ticket_count
+from .pool_billing import accounts
 
 SOURCE = "OpenCodex"
 TARGETS = {
@@ -83,13 +84,24 @@ def _read(client: tuple[str, ...], *args: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _reset_time(value: object) -> datetime | None:
+    """Квоты Claude и Grok используют миллисекунды, Codex обычно отдаёт секунды."""
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return parse_iso8601(value.strip())
+    if type(value) not in (int, float) or not 0 < value < 10**15:
+        return None
+    return parse_unix(value / 1000 if value > 10_000_000_000 else value)
+
+
 def quota_windows(quota: dict, *, codex: bool = False) -> list[RateWindow]:
     windows = []
 
     def add(label: str, percent: object, reset_at: object) -> None:
         if type(percent) in (float, int) and 0 <= percent <= 100:
-            reset = parse_unix(reset_at) if type(reset_at) in (int, float) else None
-            windows.append(RateWindow(label, float(percent), reset))
+            windows.append(RateWindow(label, float(percent), _reset_time(reset_at)))
 
     prefix = "short" if codex else "fiveHour"
     seconds = quota.get("shortWindowSeconds")
@@ -182,7 +194,7 @@ def _source_snapshots(client: tuple[str, ...], provider: str, enabled: set[str])
         rows = [active] if active is not None else rows if len(rows) == 1 else []
 
     snapshots = {}
-    pool_index = 1
+    pool = accounts(rows) if provider == "openai" else {}
     for row in rows:
         account_id = row.get("id")
         name = "Codex" if account_id == "__main__" else "Codex Пул"
@@ -197,14 +209,17 @@ def _source_snapshots(client: tuple[str, ...], provider: str, enabled: set[str])
         if not windows:
             continue
 
+        if name == "Codex Пул" and (not isinstance(account_id, str) or account_id not in pool):
+            continue
         snap = snapshots.setdefault(name, ProviderSnapshot(name, source=SOURCE))
         plan = _plan(row)
         if plan and plan not in snap.plan.split(" + "):
             snap.plan = " + ".join(filter(None, (snap.plan, plan)))
         account = ""
         if name == "Codex Пул":
-            pool_index += 1
-            account = f"Аккаунт {pool_index}"
+            if not snap.pool_accounts:
+                snap.pool_accounts = list(pool.values())
+            account = pool[account_id].label
         for window in windows:
             if account:
                 window.label = f"{window.label} · {account}"

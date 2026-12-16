@@ -44,6 +44,13 @@ def ticket_count(value: object) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
 
+@dataclass(frozen=True)
+class PoolAccount:
+    key: str
+    label: str
+    hint: str = field(default="", repr=False)
+
+
 @dataclass
 class ProviderSnapshot:
     """Result of one usage poll for a provider."""
@@ -61,6 +68,7 @@ class ProviderSnapshot:
     source: str = ""
     profile_key: str = field(default="", repr=False)
     duplicate_account: bool = False
+    pool_accounts: list[PoolAccount] = field(default_factory=list, repr=False)
 
     @property
     def display_name(self) -> str:
