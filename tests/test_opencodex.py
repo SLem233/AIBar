@@ -62,3 +62,66 @@ def test_cli_quotas_and_tickets_for_all_sources(monkeypatch):
     assert result["Codex Пул"].session_percent == 34
     assert result["Z.ai"].weekly_percent == 51
     assert [result[n].reset_tickets[0].count for n in ("Claude", "Codex Пул", "Grok")] == [2, 3, 0]
+
+
+def test_documented_reset_prepare_and_spend_use_same_pinned_account(monkeypatch):
+    from aibar.providers import opencodex
+    calls = []
+    client = ("/opt/ocx",)
+    receipt = "uai1_" + "a" * 64
+
+    def command(*args):
+        calls.append(args)
+        if "--confirm-account" in args:
+            return {"available_count": 2, "accountReceipt": receipt}
+        return {"code": "reset"}
+
+    monkeypatch.setattr(opencodex, "_client_command", lambda: client)
+    monkeypatch.setattr(opencodex, "_read", command)
+    assert opencodex.prepare_reset("main") is None
+    prepared = opencodex.prepare_reset("pool-123")
+    assert calls == [(client, "reset-credits", "pool-123", "--confirm-account")]
+    assert opencodex.spend_reset(prepared, "pool-123") == {"code": "reset"}
+    assert calls[1][:8] == (client, "reset-credits", "pool-123", "--consume", "--yes",
+                            "--account-receipt", receipt, "--operation-id")
+
+
+def test_reset_prepare_fails_closed_if_receipt_missing(monkeypatch):
+    from aibar.providers import opencodex
+    monkeypatch.setattr(opencodex, "_client_command", lambda: ("/opt/ocx",))
+    monkeypatch.setattr(opencodex, "_read", lambda *args: {"available_count": 2})
+    assert opencodex.prepare_reset("pool-123") is None
+
+
+def test_grok_selects_fresh_coupon_and_checks_response_identity(monkeypatch):
+    from aibar.providers import opencodex
+    from datetime import datetime, timedelta, timezone
+    client = ("/opt/ocx",)
+    monkeypatch.setattr(opencodex, "_client_command", lambda: client)
+    now = datetime.now(timezone.utc)
+    calls = []
+
+    def command(exe, sub, account, *args):
+        calls.append(args)
+        if not args:
+            def coupon(token, end):
+                return {"tokenId": token, "validityStart": (now-timedelta(days=2)).isoformat(),
+                        "validityEnd": (now+timedelta(days=end)).isoformat()}
+            return {"accountId": account, "tokens": [coupon("old", -1), coupon("new", 10), coupon("next", 3)]}
+        return {"code": "redeemed", "accountId": account, "tokenId": args[3], "operationId": args[5]}
+
+    monkeypatch.setattr(opencodex, "_read", command)
+    prepared = opencodex.prepare_grok_reset("grok-local")
+    assert prepared == (client, "next")
+    assert calls == [()]
+    assert opencodex.spend_grok_reset(prepared, "grok-local") == {"code": "reset"}
+    assert calls[1][:5] == ("--consume", "--yes", "--token-id", "next", "--operation-id")
+    monkeypatch.setattr(opencodex, "_read", lambda *a: {"code": "redeemed", "accountId": "different"})
+    assert opencodex.spend_grok_reset(prepared, "grok-local") == {}
+
+
+def test_grok_does_not_accept_coupon_from_a_different_account(monkeypatch):
+    from aibar.providers import opencodex
+    monkeypatch.setattr(opencodex, "_client_command", lambda: ("/opt/ocx",))
+    monkeypatch.setattr(opencodex, "_read", lambda *args: {"accountId": "not-the-target", "tokens": [{}]})
+    assert opencodex.prepare_grok_reset("grok-local") is None

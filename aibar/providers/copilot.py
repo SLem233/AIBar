@@ -119,7 +119,7 @@ def _snapshot_window(name: str, snapshot: dict, resets_at) -> RateWindow | None:
         return RateWindow(f"{label} ∞", 0.0, resets_at=resets_at)
     try:
         entitlement = float(snapshot.get("entitlement") or 0)
-        remaining = float(snapshot.get("remaining") or 0)
+        remaining = float(snapshot.get("remaining"))
     except (TypeError, ValueError):
         return None
     if entitlement <= 0:

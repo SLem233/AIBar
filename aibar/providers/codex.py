@@ -26,9 +26,8 @@ AUTH_PATH = Path.home() / ".codex" / "auth.json"
 
 
 def _auth_claims(tokens: dict) -> dict:
-    return decode_jwt_payload(tokens.get("id_token") or "").get(
-        "https://api.openai.com/auth"
-    ) or {}
+    claims = decode_jwt_payload(tokens.get("id_token") or "").get("https://api.openai.com/auth")
+    return claims if isinstance(claims, dict) else {}
 
 
 def _account_id(tokens: dict) -> str | None:
@@ -54,6 +53,9 @@ def _available_tickets(data: dict, headers: dict) -> int | None:
         if resp.status_code == 200:
             body = resp.json()
             if isinstance(body, dict):
+                nested = body.get("rate_limit_reset_credits")
+                if isinstance(nested, dict) and "available_count" in nested:
+                    return ticket_count(nested["available_count"])
                 return ticket_count(body.get("available_count"))
     except (requests.RequestException, ValueError):
         pass

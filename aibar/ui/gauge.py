@@ -19,6 +19,7 @@ class RadialGauge(QWidget):
     def __init__(self, size: int = 96, scalable: bool = False, parent=None):
         super().__init__(parent)
         self._percents: list[float] = []
+        self._renewal_color: str | None = None
         if scalable:
             self.setMinimumSize(22, 22)
             self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -28,6 +29,17 @@ class RadialGauge(QWidget):
     def set_percents(self, percents: list[float]) -> None:
         self._percents = [max(0.0, min(100.0, p)) for p in percents[:3]]
         self.update()
+
+    def set_renewal_color(self, color: str | None) -> None:
+        self._renewal_color = color
+        self.update()
+
+    def _track_color(self) -> QColor:
+        if self._renewal_color:
+            color = QColor(self._renewal_color)
+            color.setAlpha(95)
+            return color
+        return QColor(theme.TRACK)
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -45,7 +57,7 @@ class RadialGauge(QWidget):
         if not self._percents:
             # placeholder for spend-only providers: bare track ring, muted dash
             rect = QRectF(x0 + inset, y0 + inset, side - 2 * inset, side - 2 * inset)
-            pen = QPen(QColor(theme.TRACK), ring_width)
+            pen = QPen(self._track_color(), ring_width)
             pen.setCapStyle(Qt.FlatCap)
             painter.setPen(pen)
             painter.drawArc(rect, 0, 360 * 16)
@@ -65,13 +77,13 @@ class RadialGauge(QWidget):
             if rect.width() <= ring_width:
                 break
 
-            track_pen = QPen(QColor(theme.TRACK), ring_width)
+            track_pen = QPen(self._track_color(), ring_width)
             track_pen.setCapStyle(Qt.FlatCap)
             painter.setPen(track_pen)
             painter.drawArc(rect, 0, 360 * 16)
 
             if percent > 0:
-                pen = QPen(QColor(theme.RING_COLORS[i]), ring_width)
+                pen = QPen(QColor(self._renewal_color or theme.RING_COLORS[i]), ring_width)
                 pen.setCapStyle(Qt.RoundCap)
                 painter.setPen(pen)
                 painter.drawArc(rect, START_ANGLE, -int(percent / 100 * 360 * 16))

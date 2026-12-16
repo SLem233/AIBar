@@ -3,7 +3,8 @@
 from datetime import datetime
 from html import escape
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -18,9 +19,13 @@ from PySide6.QtWidgets import (
 
 from .. import __version__, theme
 from ..geoblock import PAUSED_MESSAGE
-from ..providers.base import ProviderSnapshot
+from ..providers.base import ProviderSnapshot, ResetTickets
 from ..vps import VpsStatus
 from .gauge import RadialGauge
+from .renewals import (
+    is_renewal_key, ordered_by_renewal, renewal_color, row_renewal_color, soonest_renewal,
+)
+from .reset_action import controller as reset_controller
 from .vps_cards import VpsGrid
 
 CHIP = '<span style="color:{color}; font-size:13px;">●</span>'
@@ -37,7 +42,6 @@ MIN_CARDS_HEIGHT = 120
 
 # Дата продления / конца подписки — в подвале карточки, у нижнего края рамки.
 # Остальные extra (кредиты, расход) остаются со строками окон.
-RENEWAL_KEYS = frozenset({"Продление", "Подписка до"})
 
 
 def cards_viewport_height(content: int, chrome: int, screen: int) -> int:
@@ -69,6 +73,12 @@ class ProviderCard(QFrame):
         self.tickets.setObjectName("resetTickets")
         self.tickets.setTextFormat(Qt.PlainText)
         self.tickets.hide()
+        self.ticket_button = QPushButton()
+        self.ticket_button.setObjectName("resetTickets")
+        self.ticket_button.hide()
+        self.ticket_button.clicked.connect(self._ticket_clicked)
+        self._ticket_rows = []
+        self._ticket_source = ""
 
         self.rows = QGridLayout()
         self.footer_rows = QGridLayout()
@@ -82,6 +92,7 @@ class ProviderCard(QFrame):
         head.setSpacing(6)
         head.addWidget(self.title)
         head.addWidget(self.tickets)
+        head.addWidget(self.ticket_button)
         head.addWidget(self.plan, 1)
 
         right = QVBoxLayout()
@@ -101,6 +112,7 @@ class ProviderCard(QFrame):
         while grid.count():
             item = grid.takeAt(0)
             if item.widget():
+                item.widget().hide()
                 item.widget().deleteLater()
 
     def _clear_rows(self) -> None:
@@ -117,7 +129,9 @@ class ProviderCard(QFrame):
         grid: QGridLayout | None = None,
     ) -> None:
         target = self.rows if grid is None else grid
-        row = target.rowCount()
+        # QGridLayout.rowCount() never shrinks after takeAt(). Reuse the
+        # emptied rows rather than extending the grid on every refresh.
+        row = target.getItemPosition(target.count() - 1)[0] + 1 if target.count() else 0
         for col, text in enumerate((col0, col1, col2)):
             if not text:
                 continue
@@ -130,7 +144,7 @@ class ProviderCard(QFrame):
             target.addWidget(label, row, col, 1, span, alignment=align | Qt.AlignVCenter)
             label.show()
 
-    def update_snapshot(self, snap: ProviderSnapshot) -> None:
+    def update_snapshot(self, snap: ProviderSnapshot, *, renewal_priority: bool = False) -> None:
         self.title.setText(snap.display_name)
         self.gauge.setEnabled(not snap.dimmed)
         self.plan.setText(snap.plan)
@@ -139,6 +153,7 @@ class ProviderCard(QFrame):
         self._update_tickets(snap)
         self._clear_rows()
         self.gauge.set_percents([w.used_percent for w in snap.windows])
+        self.gauge.set_renewal_color(renewal_color(soonest_renewal(snap)) if renewal_priority else None)
 
         if snap.paused:
             notice = QLabel(f"⏸ {PAUSED_MESSAGE}")
@@ -155,11 +170,9 @@ class ProviderCard(QFrame):
             error.setStyleSheet(f"color: {theme.WARNING};")
             self.rows.addWidget(error, 0, 0, 1, 3)
             error.show()
-            if not snap.stale:
-                return
-            # fall through: последние удачные значения ниже остаются на виду
-
-        for i, window in enumerate(snap.windows):
+        # A failed first quota fetch must not hide dates from local settings.
+        quota_visible = not snap.error or snap.stale
+        for i, window in enumerate(snap.windows if quota_visible else []):
             chip = CHIP.format(color=theme.RING_COLORS[i]) if i < 3 else "·"
             countdown = window.reset_countdown()
             self._add_row(
@@ -171,36 +184,58 @@ class ProviderCard(QFrame):
                 tooltip=f"Сброс лимита через {countdown}" if countdown else "",
             )
         for key, value in snap.extra.items():
+            if not quota_visible and not is_renewal_key(key):
+                continue
             # Длинное пояснение к балансу не должно раздвигать весь список.
             text = str(value)
             metrics = self.fontMetrics()
             short = metrics.elidedText(text, Qt.ElideRight, 138)
             if short != text and " (" in text:
                 short = metrics.elidedText(text.split(" (", 1)[0] + " ⚠", Qt.ElideRight, 138)
+            warning = row_renewal_color(key, text) if renewal_priority else None
             self._add_row(
-                f'<span style="color:{theme.TEXT_MUTED};">{escape(str(key))}</span>',
-                f'<span style="color:{theme.TEXT_SECONDARY};">{escape(short)}</span>',
-                grid=self.footer_rows if key in RENEWAL_KEYS else self.rows,
+                f'<span style="color:{warning or theme.TEXT_MUTED};">{escape(str(key))}</span>',
+                f'<span style="color:{warning or theme.TEXT_SECONDARY};">{escape(short)}</span>',
+                grid=self.footer_rows if is_renewal_key(key) else self.rows,
                 tooltip=escape(text) if short != text else "",
             )
 
+    def _ticket_clicked(self):
+        if self._ticket_source == "Z.ai":
+            QDesktopServices.openUrl(QUrl("https://zcode.z.ai/en/docs/usage-stats"))
+        else:
+            reset_controller().choose(self._ticket_rows, self._ticket_source)
+
     def _update_tickets(self, snap: ProviderSnapshot) -> None:
         tickets = snap.reset_tickets if not (snap.paused or snap.stale or snap.error) else []
+        self.tickets.hide()
+        self.ticket_button.hide()
+        if snap.provider == "Z.ai" and not tickets and not (snap.paused or snap.stale or snap.error):
+            tickets = [ResetTickets(None, "5 часов"), ResetTickets(None, "Неделя")]
+        self._ticket_rows = tickets
+        self._ticket_source = snap.provider
         if not tickets:
-            self.tickets.hide()
             return
-        counts = " / ".join(str(ticket.count) for ticket in tickets)
-        lines = [
-            f"{ticket.label}: {ticket.count}" if ticket.label else str(ticket.count)
-            for ticket in tickets
-        ]
+        counts = [str(t.count) if t.count is not None else "?" for t in tickets]
+        lines = [f"{t.label}: {c}" if t.label else c for t, c in zip(tickets, counts)]
         description = "Доступно ручных сбросов · " + " · ".join(lines)
         if snap.source:
             description += f" · {snap.source}"
-        self.tickets.setText(f"🎟 {counts}")
-        self.tickets.setToolTip(description)
-        self.tickets.setAccessibleName(description)
-        self.tickets.show()
+        active = any(t.account_ref and t.count for t in tickets)
+        if snap.provider == "Z.ai":
+            if snap.source:
+                description += " · Источник не передаёт баланс билетов ZCode."
+            else:
+                description += " · Только личный план, ответ по API-ключу. Баланс ZCode может отличаться."
+            description += " Открыть инструкцию ZCode."
+            active = True
+        elif active:
+            description += " · Выбрать аккаунт и подтвердить сброс"
+        badge = self.ticket_button if active else self.tickets
+        badge.setText("🎟 " + " / ".join(counts))
+        badge.setToolTip(escape(description))
+        badge.setAccessibleName(description)
+        badge.show()
 
 
 class DashboardWindow(QWidget):
@@ -208,6 +243,7 @@ class DashboardWindow(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.renewal_priority = False
         self.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint)
         self.setFixedWidth(400)
         self.setStyleSheet(
@@ -341,14 +377,18 @@ class DashboardWindow(QWidget):
                 self.move(self.x(), bottom - self.height())
 
     def update_snapshots(self, snapshots: list[ProviderSnapshot]) -> None:
-        for snap in snapshots:
+        ordered = ordered_by_renewal(snapshots) if self.renewal_priority else snapshots
+        for index, snap in enumerate(ordered):
             card = self._cards.get(snap.provider)
             if card is None:
                 card = ProviderCard()
                 self._cards[snap.provider] = card
                 self.cards_layout.insertWidget(self.cards_layout.indexOf(self.vps), card)
                 card.show()
-            card.update_snapshot(snap)
+            if self.cards_layout.indexOf(card) != index:
+                self.cards_layout.removeWidget(card)
+                self.cards_layout.insertWidget(index, card)
+            card.update_snapshot(snap, renewal_priority=self.renewal_priority)
             # При первом показе Qt ещё хранит размеры пустой карточки.
             card.ensurePolished()
             card.layout().invalidate()
