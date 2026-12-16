@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -18,7 +19,9 @@ from PySide6.QtWidgets import (
 from .. import __version__, theme
 from ..geoblock import PAUSED_MESSAGE
 from ..providers.base import ProviderSnapshot
+from ..vps import VpsStatus
 from .gauge import RadialGauge
+from .vps_cards import VpsGrid
 
 CHIP = '<span style="color:{color}; font-size:13px;">●</span>'
 
@@ -60,6 +63,8 @@ class ProviderCard(QFrame):
         self.plan = QLabel()
         self.plan.setObjectName("cardPlan")
         self.plan.setTextFormat(Qt.PlainText)
+        self.plan.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.plan.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.tickets = QLabel()
         self.tickets.setObjectName("resetTickets")
         self.tickets.setTextFormat(Qt.PlainText)
@@ -76,9 +81,8 @@ class ProviderCard(QFrame):
         head = QHBoxLayout()
         head.setSpacing(6)
         head.addWidget(self.title)
-        head.addStretch()
         head.addWidget(self.tickets)
-        head.addWidget(self.plan)
+        head.addWidget(self.plan, 1)
 
         right = QVBoxLayout()
         right.setSpacing(0)
@@ -119,15 +123,18 @@ class ProviderCard(QFrame):
                 continue
             label = QLabel(text)
             label.setTextFormat(Qt.RichText)
-            if tooltip and col == 2:
+            if tooltip and col == (2 if col2 else 1):
                 label.setToolTip(tooltip)
             align = Qt.AlignLeft if col == 0 else Qt.AlignRight
-            target.addWidget(label, row, col, alignment=align | Qt.AlignVCenter)
+            span = 2 if col == 1 and not col2 else 1
+            target.addWidget(label, row, col, 1, span, alignment=align | Qt.AlignVCenter)
+            label.show()
 
     def update_snapshot(self, snap: ProviderSnapshot) -> None:
         self.title.setText(snap.display_name)
         self.gauge.setEnabled(not snap.dimmed)
         self.plan.setText(snap.plan)
+        self.plan.setToolTip(escape(snap.plan or ""))
         self.title.setToolTip(f"Источник: {snap.source}" if snap.source else "")
         self._update_tickets(snap)
         self._clear_rows()
@@ -138,6 +145,7 @@ class ProviderCard(QFrame):
             notice.setWordWrap(True)
             notice.setStyleSheet(f"color: {theme.WARNING};")
             self.rows.addWidget(notice, 0, 0, 1, 3)
+            notice.show()
             # fall through: stale windows below stay visible
 
         if snap.error:
@@ -146,6 +154,7 @@ class ProviderCard(QFrame):
             error.setWordWrap(True)
             error.setStyleSheet(f"color: {theme.WARNING};")
             self.rows.addWidget(error, 0, 0, 1, 3)
+            error.show()
             if not snap.stale:
                 return
             # fall through: последние удачные значения ниже остаются на виду
@@ -162,10 +171,17 @@ class ProviderCard(QFrame):
                 tooltip=f"Сброс лимита через {countdown}" if countdown else "",
             )
         for key, value in snap.extra.items():
+            # Длинное пояснение к балансу не должно раздвигать весь список.
+            text = str(value)
+            metrics = self.fontMetrics()
+            short = metrics.elidedText(text, Qt.ElideRight, 138)
+            if short != text and " (" in text:
+                short = metrics.elidedText(text.split(" (", 1)[0] + " ⚠", Qt.ElideRight, 138)
             self._add_row(
                 f'<span style="color:{theme.TEXT_MUTED};">{escape(str(key))}</span>',
-                f'<span style="color:{theme.TEXT_SECONDARY};">{escape(str(value))}</span>',
+                f'<span style="color:{theme.TEXT_SECONDARY};">{escape(short)}</span>',
                 grid=self.footer_rows if key in RENEWAL_KEYS else self.rows,
+                tooltip=escape(text) if short != text else "",
             )
 
     def _update_tickets(self, snap: ProviderSnapshot) -> None:
@@ -269,6 +285,8 @@ class DashboardWindow(QWidget):
         self.cards_layout.setContentsMargins(0, 0, 0, 0)
         self.cards_layout.setSpacing(6)
         self._cards: dict[str, ProviderCard] = {}
+        self.vps = VpsGrid()
+        self.cards_layout.addWidget(self.vps)
 
         self.scroll = QScrollArea()
         self.scroll.setWidget(cards_host)
@@ -306,6 +324,7 @@ class DashboardWindow(QWidget):
 
     def fit_to_screen(self) -> None:
         """Подогнать окно: список карточек не выше того, что даёт экран."""
+        self.cards_layout.activate()
         self._cards_host.adjustSize()  # sizeHint по свежим карточкам, а не по прошлым
         height = cards_viewport_height(
             self._cards_host.sizeHint().height(), self._chrome_height(), self._screen_height()
@@ -313,14 +332,28 @@ class DashboardWindow(QWidget):
         self.scroll.setFixedHeight(height)
         self.adjustSize()
 
+    def update_vps(self, items: list[VpsStatus]) -> None:
+        self.vps.set_items(items, self.width() - 28)  # поля и место под прокрутку
+        self.fit_to_screen()
+        if self.isVisible():
+            bottom = self.screen().availableGeometry().bottom() - 8
+            if self.geometry().bottom() > bottom:
+                self.move(self.x(), bottom - self.height())
+
     def update_snapshots(self, snapshots: list[ProviderSnapshot]) -> None:
         for snap in snapshots:
             card = self._cards.get(snap.provider)
             if card is None:
                 card = ProviderCard()
                 self._cards[snap.provider] = card
-                self.cards_layout.addWidget(card)
+                self.cards_layout.insertWidget(self.cards_layout.indexOf(self.vps), card)
+                card.show()
             card.update_snapshot(snap)
+            # При первом показе Qt ещё хранит размеры пустой карточки.
+            card.ensurePolished()
+            card.layout().invalidate()
+            card.layout().activate()
+        self.cards_layout.invalidate()
         self.footer.setText(
             f"AIBar v{__version__} · Обновлено {datetime.now().strftime('%H:%M:%S')}"
         )

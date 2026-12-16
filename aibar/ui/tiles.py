@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 from .. import theme
 from ..providers.base import ProviderSnapshot, RateWindow
 from .gauge import RadialGauge
+from .vps_cards import payment_dot
 
 # Подпись не прячем, а укорачиваем многоточием; прячем, когда не влезает и оно.
 MIN_TEXT_W = 24
@@ -59,6 +60,7 @@ class GaugeTile(QWidget):
         layout.addWidget(self.gauge, stretch=1)
         layout.addWidget(self.caption)
         layout.addWidget(self.countdown)
+        self.payment_dot = payment_dot(self)
         self._apply_labels()
 
     def update_snapshot(self, snap: ProviderSnapshot) -> None:
@@ -114,5 +116,6 @@ class GaugeTile(QWidget):
         self.setToolTip(self._caption_text if shortened else "")
 
     def resizeEvent(self, event) -> None:
+        self.payment_dot.move(self.width() - self.payment_dot.width(), 0)
         self._apply_labels()
         super().resizeEvent(event)

@@ -15,6 +15,7 @@ from .geoblock import GeoBlockGuard
 from .help import open_help
 from .polling import poll_all
 from .update import UpdateChecker
+from .vps import VpsMonitor
 from .providers.base import ProviderSnapshot
 from .ui import DashboardWindow, DesktopWidget
 from .ui.settings import SettingsDialog
@@ -101,6 +102,7 @@ class AIBarApp:
         self._settings_dialog: SettingsDialog | None = None
 
         self.dashboard = DashboardWindow()
+        self.vps = VpsMonitor(self.cfg)
         self.poller = UsagePoller(self.cfg)
         self.poller.snapshots_ready.connect(self.on_snapshots)
         self.dashboard.refresh_requested.connect(self.poller.poll)
@@ -137,6 +139,12 @@ class AIBarApp:
 
         self.timer = QTimer()
         self.timer.timeout.connect(self.poller.poll)
+        self.vps.changed.connect(self.dashboard.update_vps)
+        self.vps.changed.connect(self.widget.update_vps)
+        self.timer.timeout.connect(self.vps.poll)
+        self.widget.refresh_requested.connect(self.vps.poll)
+        self.dashboard.refresh_requested.connect(self.vps.poll)
+        self.vps.start()
         self.timer.start(self.cfg["refresh_seconds"] * 1000)
         self.poller.poll()
 
@@ -157,6 +165,7 @@ class AIBarApp:
         open_action.triggered.connect(self.show_dashboard)
         refresh_action = QAction("Обновить", menu)
         refresh_action.triggered.connect(self.poller.poll)
+        refresh_action.triggered.connect(self.vps.poll)
         self.widget_action = QAction("Виджет поверх окон", menu, checkable=True)
         self.widget_action.setChecked(self.cfg.get("widget_enabled", True))
         self.widget_action.toggled.connect(self.set_widget_enabled)

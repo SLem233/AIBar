@@ -11,6 +11,9 @@ CONFIG_PATH = CONFIG_DIR / "config.json"
 
 DEFAULTS = {
     "refresh_seconds": 300,
+    "vps_registry_path": "",
+    "vps_servers": [],
+    "vps_ssh": {},
     "providers": ["Claude", "Codex"],
     "widget_enabled": True,
     "widget_geometry": None,  # [x, y, w, h]
