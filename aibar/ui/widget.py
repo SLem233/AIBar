@@ -3,10 +3,10 @@
 import time
 
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QCursor, QPainter
+from PySide6.QtGui import QColor, QCursor, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QMenu, QVBoxLayout, QWidget
 
-from .. import __version__
+from .widget_menu import build_widget_menu
 from ..providers.base import ProviderSnapshot
 from ..vps import VpsStatus
 from .badges import UpdateBadge, VpnBadge
@@ -407,49 +407,25 @@ class DesktopWidget(QWidget):
         self._resize_start_geo = None
         self._resize_start_global = None
         self.collapse.notify_activity()
+        if event.button() == Qt.RightButton:
+            self._show_menu(event.globalPosition().toPoint())
+            event.accept()
+            return
         super().mouseReleaseEvent(event)
 
     def contextMenuEvent(self, event) -> None:
-        menu = QMenu(self)
-        version = QAction(f"AIBar v{__version__}", menu)
-        version.setEnabled(False)
-        menu.addAction(version)
-        menu.addSeparator()
-        refresh = QAction("Обновить", menu)
-        refresh.triggered.connect(self.refresh_requested)
-        mini = QAction("Мини-режим (только у лимита)", menu, checkable=True)
-        mini.setChecked(self._mode == "mini")
-        mini.toggled.connect(
-            lambda on: self.mode_changed.emit("mini" if on else "full")
-        )
-        autohide = QAction("Сворачивать у края экрана", menu, checkable=True)
-        autohide.setChecked(self.collapse.enabled)
-        autohide.setToolTip(
-            "Прижатый к краю виджет уезжает за край, оставляя тонкую полоску"
-        )
-        autohide.toggled.connect(self.autohide_changed)
-        stats = QAction("Статистика", menu)
-        stats.triggered.connect(self.stats_requested)
-        settings = QAction("Настройки…", menu)
-        settings.triggered.connect(self.settings_requested)
-        help_action = QAction("Справка", menu)
-        help_action.triggered.connect(self.help_requested)
-        hide = QAction("Скрыть виджет (остаётся в трее)", menu)
-        hide.triggered.connect(self.hide_requested)
-        quit_action = QAction("Выход", menu)
-        quit_action.triggered.connect(self.quit_requested)
-        menu.addAction(refresh)
-        menu.addAction(mini)
-        menu.addAction(autohide)
-        menu.addAction(stats)
-        menu.addAction(settings)
-        menu.addAction(help_action)
-        menu.addAction(hide)
-        menu.addSeparator()
-        menu.addAction(quit_action)
+        self._show_menu(event.globalPos())
+        event.accept()
+
+    def _show_menu(self, pos: QPoint) -> None:
+        if self._context_menu is not None:
+            if self._context_menu.isVisible():
+                return
+            self._context_menu.deleteLater()
+        menu = build_widget_menu(self)
         self._context_menu = menu  # keep alive: popup() is non-blocking
         self.collapse.notify_activity()
-        menu.popup(event.globalPos())
+        menu.popup(pos)
 
     def enterEvent(self, event) -> None:
         self.collapse.notify_activity()
