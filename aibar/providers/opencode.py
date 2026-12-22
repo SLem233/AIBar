@@ -75,8 +75,8 @@ def _find_usage(obj) -> dict | None:
 
 
 def _percent_and_reset(block: dict) -> tuple[float | None, int | None]:
-    percent = block.get("usagePercent") or block.get("usage_percent")
-    reset = block.get("resetInSec") or block.get("reset_in_sec")
+    percent = block.get("usagePercent", block.get("usage_percent"))
+    reset = block.get("resetInSec", block.get("reset_in_sec"))
     return (
         float(percent) if percent is not None else None,
         int(reset) if reset is not None else None,
@@ -128,7 +128,7 @@ def fetch(cfg: dict | None = None) -> ProviderSnapshot:
     except json.JSONDecodeError:
         pass
 
-    if not rolling or rolling[0] is None:
+    if rolling is None:
         rolling = (
             _extract(r"rollingUsage[^}]*?usagePercent\s*:\s*([0-9.]+)", text),
             _extract(r"rollingUsage[^}]*?resetInSec\s*:\s*([0-9]+)", text),
@@ -144,7 +144,7 @@ def fetch(cfg: dict | None = None) -> ProviderSnapshot:
                 RateWindow(
                     label,
                     percent,
-                    resets_at=parse_unix(now + reset) if reset else None,
+                    resets_at=parse_unix(now + reset) if reset is not None else None,
                 )
             )
 

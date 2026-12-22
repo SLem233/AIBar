@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -17,13 +18,16 @@ from PySide6.QtWidgets import (
 )
 
 from .. import theme
+from ..codex_login import start_login
 from ..providers import PROVIDER_HINTS, PROVIDERS
+from ..providers.base import parse_user_date
+from .pool_billing import PoolBillingTab, renewal_fields
 
 ZAI_REGIONS = [("global", "Global (api.z.ai)"), ("bigmodel-cn", "BigModel CN")]
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, cfg: dict, parent=None):
+    def __init__(self, cfg: dict, parent=None, *, pool_accounts=None):
         super().__init__(parent)
         self.setWindowTitle("AIBar — настройки")
         self.setMinimumWidth(440)
@@ -71,10 +75,14 @@ class SettingsDialog(QDialog):
             """
         )
 
-        tabs = QTabWidget()
+        self.tabs = tabs = QTabWidget()
         tabs.addTab(self._providers_tab(cfg), "Провайдеры")
+        tabs.addTab(self._codex_tab(cfg), "Codex")
+        self.pool = PoolBillingTab(cfg, pool_accounts or [], self._checks["Codex Пул"])
+        tabs.addTab(self.pool, "Codex Пул")
         tabs.addTab(self._keys_tab(cfg), "Ключи")
         tabs.addTab(self._billing_tab(cfg), "Подписки и бюджет")
+        tabs.addTab(self._appearance_tab(cfg), "Вид")
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -83,27 +91,114 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(tabs)
         layout.addWidget(buttons)
+        # Qt по умолчанию оставляет крайние вкладки за стрелками прокрутки.
+        tabs.ensurePolished()
+        tabs.setMinimumWidth(tabs.tabBar().sizeHint().width() + 4)
 
     # ---- tabs -----------------------------------------------------------
+    def _appearance_tab(self, cfg: dict) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self.renewal_priority = QCheckBox("Сортировать и выделять ближайшие продления")
+        self.renewal_priority.setChecked(cfg.get("renewal_priority") is True)
+        layout.addWidget(self.renewal_priority)
+        hint = QLabel(
+            "Ближайшее продление будет первым в виджете и на панели. "
+            "Жёлтый цвет за 3 дня, оранжевый за 2, красный за день и в день продления."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {theme.TEXT_MUTED};")
+        layout.addWidget(hint)
+        self.ticket_actions = QCheckBox("Разрешить ручной сброс лимитов через OpenCodex")
+        self.ticket_actions.setChecked(cfg.get("ticket_actions") is True)
+        layout.addWidget(self.ticket_actions)
+        ticket_hint = QLabel(
+            "В «Codex Пул» и Grok нажмите на билет и подтвердите расход. "
+            "Требуется совместимая версия OpenCodex. Если опция выключена, "
+            "значок только показывает количество билетов."
+        )
+        ticket_hint.setWordWrap(True)
+        ticket_hint.setStyleSheet(f"color: {theme.TEXT_MUTED};")
+        layout.addWidget(ticket_hint)
+        layout.addStretch()
+        return page
+
     def _providers_tab(self, cfg: dict) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
         enabled = set(cfg.get("providers") or [])
         self._checks: dict[str, QCheckBox] = {}
         for name in PROVIDERS:
-            check = QCheckBox(f"{name} — {PROVIDER_HINTS.get(name, '')}")
+            label = {"Codex": "Codex_1", "Codex 2": "Codex_2"}.get(name, name)
+            check = QCheckBox(f"{label} — {PROVIDER_HINTS.get(name, '')}")
             check.setChecked(name in enabled)
             self._checks[name] = check
             layout.addWidget(check)
         note = QLabel(
-            "Claude, Codex, Cursor и Google используют токены установленных "
-            "приложений — ключи для них не нужны."
+            "Запущенный OpenCodex передаёт AIBar готовые квоты для Claude, Codex, "
+            "Grok и Z.ai. Войдите в нужные аккаунты в OpenCodex."
         )
         note.setWordWrap(True)
         note.setStyleSheet(f"color: {theme.TEXT_MUTED}; font-size: 11px;")
         layout.addStretch()
         layout.addWidget(note)
         return page
+
+    def _codex_tab(self, cfg: dict) -> QWidget:
+        page = QWidget()
+        form = QFormLayout(page)
+        note = QLabel(
+            "Отметьте нужные карточки. Введите email подписки и войдите "
+            "с этим адресом в браузере. Для каждого входа AIBar создаст отдельный профиль."
+        )
+        note.setWordWrap(True)
+        form.addRow(note)
+        self.codex_email = QLineEdit(cfg.get("codex_email") or "")
+        self.codex_second_email = QLineEdit(cfg.get("codex_second_email") or "")
+        self.login_buttons = []
+        self.login_status = QLabel()
+        self.login_status.setWordWrap(True)
+        for i, (name, field) in enumerate((("Codex", self.codex_email), ("Codex 2", self.codex_second_email))):
+            check = QCheckBox(f"Codex_{i+1}")
+            provider = self._checks[name]
+            check.setChecked(provider.isChecked())
+            check.toggled.connect(provider.setChecked)
+            provider.toggled.connect(check.setChecked)
+            field.setPlaceholderText("Email подписки")
+            button = QPushButton("Войти")
+            self.login_buttons.append(button)
+            button.clicked.connect(lambda _, second=bool(i): self._login(second))
+            button.setEnabled(check.isChecked())
+            check.toggled.connect(button.setEnabled)
+            row = QHBoxLayout()
+            row.addWidget(field, 1)
+            row.addWidget(button)
+            form.addRow(check, row)
+        form.addRow(self.login_status)
+        hint = QLabel(
+            "Если вы переключаете аккаунты вручную, AIBar также проверит "
+            "входы в папках ниже. Для обычного входа менять их не нужно."
+        )
+        hint.setWordWrap(True)
+        form.addRow(hint)
+        self.codex_home = QLineEdit(cfg.get("codex_home") or "")
+        self.codex_home.setPlaceholderText("CODEX_HOME или ~/.codex")
+        self.codex_second_home = QLineEdit(cfg.get("codex_second_home") or "")
+        self.codex_second_home.setPlaceholderText("~/.codex-2")
+        form.addRow("Папка 1", self.codex_home)
+        form.addRow("Папка 2", self.codex_second_home)
+        return page
+
+    def _login(self, second):
+        email = (self.codex_second_email if second else self.codex_email).text().strip()
+        if "@" not in email:
+            self.login_status.setText("Сначала укажите email подписки.")
+            return
+        try:
+            start_login(second)
+            self.login_status.setText("Завершите вход в браузере, затем нажмите OK для обновления квот.")
+        except OSError:
+            self.login_status.setText("Не удалось запустить Codex CLI. Проверьте установку и PATH.")
 
     def _keys_tab(self, cfg: dict) -> QWidget:
         page = QWidget()
@@ -114,9 +209,7 @@ class SettingsDialog(QDialog):
         self.zai_region = QComboBox()
         for value, label in ZAI_REGIONS:
             self.zai_region.addItem(label, value)
-        self.zai_region.setCurrentIndex(
-            max(0, [v for v, _ in ZAI_REGIONS].index(cfg.get("zai_region", "global")))
-        )
+        self.zai_region.setCurrentIndex(max(0, self.zai_region.findData(cfg.get("zai_region", "global"))))
         self.opencode_cookie = QLineEdit(cfg.get("opencode_cookie") or "")
         self.opencode_cookie.setEchoMode(QLineEdit.Password)
         self.opencode_cookie.setPlaceholderText("Cookie: auth=… (DevTools на opencode.ai)")
@@ -171,19 +264,14 @@ class SettingsDialog(QDialog):
         page = QWidget()
         form = QFormLayout(page)
 
+        self._billing_page = page
+        self._billing_dates = []
+
         def renewal_row(prefix: str) -> QWidget:
-            date_edit = QLineEdit(cfg.get(f"{prefix}_renewal_date") or "")
-            date_edit.setPlaceholderText("дд.мм.гггг")
-            date_edit.setToolTip(
-                "Дата ближайшего продления — API её не отдаёт. "
-                "Прошедшая дата сдвигается на период автоматически."
+            date_edit, period = renewal_fields(
+                cfg.get(f"{prefix}_renewal_date") or "", cfg.get(f"{prefix}_renewal_period") or "month"
             )
-            period = QComboBox()
-            for value, label in (("month", "месяц"), ("quarter", "квартал"), ("year", "год")):
-                period.addItem(label, value)
-            current = cfg.get(f"{prefix}_renewal_period") or "month"
-            if current in ("month", "quarter", "year"):
-                period.setCurrentIndex(["month", "quarter", "year"].index(current))
+            self._billing_dates.append(date_edit)
             setattr(self, f"{prefix}_renewal_date", date_edit)
             setattr(self, f"{prefix}_renewal_period", period)
             box = QWidget()
@@ -233,10 +321,33 @@ class SettingsDialog(QDialog):
         self.interval.setSuffix(" мин")
         self.interval.setValue(max(1, int(cfg.get("refresh_seconds", 300)) // 60))
         form.addRow("Интервал опроса:", self.interval)
+        self._billing_error = QLabel("Проверьте дату. Введите дату в формате дд.мм.гггг.")
+        self._billing_error.setStyleSheet(f"color: {theme.WARNING};")
+        self._billing_error.hide()
+        form.addRow(self._billing_error)
         return page
 
     # ---- result ---------------------------------------------------------
+    def accept(self) -> None:
+        if not self.pool.valid():
+            self.tabs.setCurrentWidget(self.pool)
+            return
+        for edit in self._billing_dates:
+            text = edit.text().strip()
+            if text and not parse_user_date(text):
+                self.tabs.setCurrentWidget(self._billing_page)
+                self._billing_error.show()
+                edit.setFocus()
+                edit.selectAll()
+                return
+        super().accept()
+
     def apply_to(self, cfg: dict) -> dict:
+        self.pool.apply_to(cfg)
+        cfg["codex_email"] = self.codex_email.text().strip().casefold()
+        cfg["codex_second_email"] = self.codex_second_email.text().strip().casefold()
+        cfg["codex_home"] = self.codex_home.text().strip()
+        cfg["codex_second_home"] = self.codex_second_home.text().strip()
         cfg["providers"] = [n for n, c in self._checks.items() if c.isChecked()]
         cfg["zai_api_key"] = self.zai_key.text().strip()
         cfg["zai_region"] = self.zai_region.currentData()
@@ -255,4 +366,6 @@ class SettingsDialog(QDialog):
             cfg[f"{prefix}_renewal_date"] = getattr(self, f"{prefix}_renewal_date").text().strip()
             cfg[f"{prefix}_renewal_period"] = getattr(self, f"{prefix}_renewal_period").currentData()
         cfg["refresh_seconds"] = self.interval.value() * 60
+        cfg["renewal_priority"] = self.renewal_priority.isChecked()
+        cfg["ticket_actions"] = self.ticket_actions.isChecked()
         return cfg

@@ -32,6 +32,7 @@ def _fetch_costs(key: str, since: datetime) -> list[tuple[int, float]]:
     """Daily cost buckets [(bucket_start_unix, usd)] since the given moment."""
     buckets: list[tuple[int, float]] = []
     params = {"start_time": int(since.timestamp()), "bucket_width": "1d", "limit": 180}
+    seen_pages = set()
     for _ in range(8):  # follow pagination defensively
         resp = requests.get(
             COSTS_URL,
@@ -49,9 +50,13 @@ def _fetch_costs(key: str, since: datetime) -> list[tuple[int, float]]:
             )
             buckets.append((int(bucket.get("start_time") or 0), total))
         if not body.get("has_more"):
+            return buckets
+        page = body.get("next_page")
+        if not isinstance(page, str) or not page or page in seen_pages:
             break
-        params["page"] = body.get("next_page")
-    return buckets
+        seen_pages.add(page)
+        params["page"] = page
+    raise ValueError("Incomplete costs history")
 
 
 def fetch(cfg: dict | None = None) -> ProviderSnapshot:
@@ -81,8 +86,11 @@ def fetch(cfg: dict | None = None) -> ProviderSnapshot:
         else:
             snap.error = f"HTTP {code}"
         return snap
-    except requests.RequestException as exc:
-        snap.error = f"Сетевая ошибка: {exc}"
+    except (ValueError, TypeError, AttributeError):
+        snap.error = "OpenAI вернул неполную историю расходов. Проверьте дату остатка."
+        return snap
+    except requests.RequestException:
+        snap.error = "Сетевая ошибка при чтении расходов OpenAI"
         return snap
 
     month_spent = sum(usd for ts, usd in buckets if ts >= month_start.timestamp())

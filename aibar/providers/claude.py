@@ -14,7 +14,9 @@ Refresh-токены Anthropic одноразовые: успешный обме
 соседняя сессия (CLI, второй экземпляр AIBar) могла обновить его первой.
 """
 
+import hashlib
 import json
+import os
 import time
 from pathlib import Path
 
@@ -23,11 +25,13 @@ import requests
 from .base import (
     ProviderSnapshot,
     RateWindow,
+    ResetTickets,
     parse_iso8601,
     subscription_renewal,
+    grant_count,
 )
 
-USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+USAGE_URL = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1"
 PROFILE_URL = "https://api.anthropic.com/api/oauth/profile"
 TOKEN_URL = "https://api.anthropic.com/v1/oauth/token"
 BETA_HEADER = "oauth-2025-04-20"
@@ -48,7 +52,7 @@ _retry_until = 0.0
 # Тариф меняется от силы раз в месяц, а запрос к /profile удваивал трафик к
 # эндпоинтам, которые нас и ограничивают. Держим ответ час.
 PROFILE_TTL = 3600
-_profile_cache: tuple[float, str, dict] | None = None
+_profile_cache: tuple[float, str, dict, bytes] | None = None
 
 RELOGIN_HINT = "обновите вход: запустите claude или Claude Desktop и залогиньтесь"
 
@@ -63,7 +67,9 @@ WINDOW_KEYS = [
 
 # ---- файл с токеном -------------------------------------------------------
 def _cred_path() -> Path:
-    return Path.home() / ".claude" / ".credentials.json"
+    override = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    directory = Path(override).expanduser() if override else Path.home() / ".claude"
+    return directory / ".credentials.json"
 
 
 def _load_oauth() -> tuple[Path, dict]:
@@ -273,6 +279,10 @@ def fetch(cfg: dict | None = None) -> ProviderSnapshot:
         snap.error = "Невалидный JSON в ответе Anthropic"
         return snap
 
+    program = data.get("cedar_ember")
+    if isinstance(program, dict) and (count := grant_count(program)) is not None:
+        snap.reset_tickets.append(ResetTickets(count))
+
     for key, label in WINDOW_KEYS:
         window = data.get(key)
         if not isinstance(window, dict) or window.get("utilization") is None:
@@ -314,8 +324,11 @@ def _apply_profile(snap: ProviderSnapshot, headers: dict) -> None:
     """
     global _profile_cache
     now = time.time()
-    if _profile_cache and now - _profile_cache[0] < PROFILE_TTL:
-        _, plan, extra = _profile_cache
+    # A CLI login can change during the one-hour TTL. Do not cache a bearer.
+    profile_key = hashlib.sha256(headers["Authorization"].encode()).digest()
+    if (_profile_cache and 0 <= now - _profile_cache[0] < PROFILE_TTL
+            and _profile_cache[3] == profile_key):
+        _, plan, extra, _ = _profile_cache
     else:
         try:
             resp = requests.get(PROFILE_URL, headers=dict(headers), timeout=15)
@@ -331,7 +344,7 @@ def _apply_profile(snap: ProviderSnapshot, headers: dict) -> None:
             plan = "Max " + tier.rsplit("_", 1)[-1]
         if org.get("subscription_status") and org["subscription_status"] != "active":
             extra["Статус подписки"] = org["subscription_status"]
-        _profile_cache = (now, plan, extra)
+        _profile_cache = (now, plan, extra, profile_key)
 
     if plan:
         snap.plan = plan

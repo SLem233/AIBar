@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 from aibar.geoblock import GeoBlockGuard
 from aibar.polling import STALE_MAX_AGE_SECONDS, poll_all
+from aibar.providers import PROVIDERS, opencodex
 from aibar.providers.base import ProviderSnapshot, RateWindow
 
 
@@ -58,6 +59,21 @@ def test_normal_cycle_passes_snapshots_through():
     assert fetch.calls == 1
     assert snaps[0].paused is False
     assert snaps[0].session_percent == 42.0
+
+
+def test_proxy_keeps_direct_zai_details_and_avoids_grok_cli(monkeypatch):
+    direct_zai = FetchSpy(good_snapshot("Z.ai", 19))
+    direct_grok = FetchSpy(good_snapshot("Grok", 91))
+    monkeypatch.setitem(PROVIDERS, "Z.ai", direct_zai)
+    monkeypatch.setitem(PROVIDERS, "Grok", direct_grok)
+    monkeypatch.setattr(opencodex, "fetch", lambda names: {
+        "Z.ai": good_snapshot("Z.ai", 81),
+        "Grok": good_snapshot("Grok", 23),
+    })
+    snapshots = poll_all({"providers": ["Z.ai", "Grok"]}, make_guard(401), {})
+    assert [snap.session_percent for snap in snapshots] == [19, 23]
+    assert direct_zai.calls == 1
+    assert direct_grok.calls == 0
 
 
 def test_single_probe_per_cycle_covers_all_gated_providers():
@@ -177,14 +193,14 @@ def test_auth_403_stays_an_error():
     assert snaps[0].error == "HTTP 403"
 
 
-def test_fetch_exception_becomes_error_snapshot():
+def test_fetch_exception_details_stay_out_of_snapshot():
     def boom(cfg):
         raise ValueError("kaput")
 
     snaps = poll_all(
         {"providers": ["Claude"]}, make_guard(401), {}, registry={"Claude": boom}
     )
-    assert snaps[0].error == "kaput"
+    assert snaps[0].error == "Не удалось прочитать квоты"
 
 
 def test_unknown_provider_names_are_skipped():

@@ -4,8 +4,8 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from aibar import __version__
-from aibar.providers.base import ProviderSnapshot, RateWindow
-from aibar.ui.dashboard import DashboardWindow
+from aibar.providers.base import ProviderSnapshot, RateWindow, ResetTickets
+from aibar.ui.dashboard import DashboardWindow, ProviderCard
 from aibar.ui.widget import DesktopWidget
 
 
@@ -28,3 +28,16 @@ def test_hover_panel_footer_shows_version(app):
     widget = DesktopWidget()
     widget.update_snapshots([snap()])
     assert f"v{__version__}" in widget.panel.footer.text()
+
+
+def test_dashboard_renders_zero_and_hides_unknown_tickets(app):
+    card = ProviderCard()
+    snapshot = snap()
+    snapshot.reset_tickets = [ResetTickets(0, "Аккаунт 1"), ResetTickets(2, "Аккаунт 2")]
+    card.update_snapshot(snapshot)
+    assert not card.tickets.isHidden()
+    assert card.tickets.text() == "🎟 0 / 2"
+    assert "Аккаунт 2: 2" in card.tickets.toolTip()
+    snapshot.reset_tickets = []
+    card.update_snapshot(snapshot)
+    assert card.tickets.isHidden()

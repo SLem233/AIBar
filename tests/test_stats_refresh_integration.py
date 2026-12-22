@@ -11,7 +11,8 @@ from pathlib import Path
 from urllib.request import urlopen
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from aibar import agentstats, main
@@ -113,7 +114,11 @@ def payload(url):
 def test_normal_stats_entry_collects_new_source_session(running):
     app, holder, opened, root, db = running
     journal(root, "fresh-session")  # новый источник после старого снимка
-    holder.show_stats()
+    holder.widget.show()
+    QTest.mouseClick(holder.widget, Qt.RightButton)
+    menu = holder.widget._context_menu
+    next(a for a in menu.actions() if a.text() == "Статистика").trigger()
+    menu.close()
     spin(app, lambda: bool(opened))
     data = payload(opened[-1])
     assert "fresh-session" in {s["session_id"] for s in data["sessions"]}
@@ -126,7 +131,8 @@ def test_open_browser_page_updates_from_timer_and_keeps_filters(running):
     from playwright.sync_api import sync_playwright
 
     app, holder, opened, root, _ = running
-    holder.show_stats()
+    menu = holder.tray.contextMenu()
+    next(a for a in menu.actions() if a.text() == "Статистика").trigger()
     spin(app, lambda: bool(opened))
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", headless=True)
