@@ -306,6 +306,8 @@ def generate(
 def render_page(data: dict) -> str:
     """Один снимок данных для статического экспорта и живой страницы."""
     template = _resource("stats_template.html").read_text(encoding="utf-8")
+    compute = _resource("stats_compute.js").read_text(encoding="utf-8")
+    template = template.replace("__STATS_COMPUTE__", compute)
     # "</" must not appear raw inside the inline <script> (a session title
     # containing </script> would terminate it); JSON stays equivalent.
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
