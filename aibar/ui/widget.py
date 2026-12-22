@@ -31,7 +31,6 @@ class DesktopWidget(QWidget):
     geometry_changed = Signal()
     refresh_requested = Signal()
     settings_requested = Signal()
-    stats_requested = Signal()
     help_requested = Signal()
     hide_requested = Signal()
     quit_requested = Signal()

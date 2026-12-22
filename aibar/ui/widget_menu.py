@@ -23,8 +23,6 @@ def build_widget_menu(widget) -> QMenu:
         "Прижатый к краю виджет уезжает за край, оставляя тонкую полоску"
     )
     autohide.toggled.connect(widget.autohide_changed)
-    stats = QAction("Статистика", menu)
-    stats.triggered.connect(widget.stats_requested)
     settings = QAction("Настройки…", menu)
     settings.triggered.connect(widget.settings_requested)
     help_action = QAction("Справка", menu)
@@ -36,7 +34,6 @@ def build_widget_menu(widget) -> QMenu:
     menu.addAction(refresh)
     menu.addAction(mini)
     menu.addAction(autohide)
-    menu.addAction(stats)
     menu.addAction(settings)
     menu.addAction(help_action)
     menu.addAction(hide)
