@@ -10,6 +10,30 @@ function isCardJob(s) {
   ].some(prefix => title.startsWith(prefix));
 }
 
+// В AgentPulse задача Codex записана как parent:child, у Claude есть префикс agent-.
+function isSub(row) {
+  return row.agent === 'codex' ? row.session_id.includes(':') : row.session_id.includes(':agent-');
+}
+
+function codexParents(sessions) {
+  const parents = new Map();
+  for (const row of sessions) {
+    if (row.agent !== 'codex' || !isSub(row)) continue;
+    const [parent, child] = row.session_id.split(':');
+    parents.set(child, parent);
+  }
+  return row => {
+    if (row.agent !== 'codex') return row.session_id.split(':agent-')[0];
+    let id = row.session_id.split(':')[0];
+    const seen = new Set();
+    while (parents.has(id) && !seen.has(id)) {
+      seen.add(id);
+      id = parents.get(id);
+    }
+    return id;
+  };
+}
+
 function visibleActivity() {
   if (!state.excludeAutomation) return state;
   const family = row => row.agent + '||' + row.session_id.split(':agent-')[0];
@@ -26,7 +50,7 @@ function visibleActivity() {
 function compute() {
   const { period } = state;
   const { sessions: all, daily, dailyModels, dailyTools } = visibleActivity();
-  const isSub = s => s.session_id.includes(':agent-');
+  const parentId = codexParents(all);
   const fragment = s => s.agent === 'claude-bali' && s.session_id.includes(':agent-project-');
   let maxTs = '';
   // Окно дат остаётся прежним при переключении фильтра.
@@ -104,7 +128,7 @@ function compute() {
     if (!sub || fragment(s)) tAct += act;
     if (!sub) nSess++; else {
       nSub++;
-      const pid = s.session_id.split(':agent-')[0];
+      const pid = parentId(s);
       const t = subTok[pid] || (subTok[pid] = { in: 0, out: 0 });
       t.in += inTok; t.out += out;
     }

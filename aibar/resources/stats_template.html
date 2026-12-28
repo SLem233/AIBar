@@ -199,7 +199,7 @@ const projName = name => {
     : esc(name);
 };
 
-/* Формулы AgentPulse: субагент (id с ":agent-") не считается сессией и не
+/* Формулы AgentPulse: субагент не считается сессией и не
    даёт активного времени, но его токены учитываются. in = input + cache
    creation; cache read — отдельно. Границы дня — МСК.
 
@@ -295,7 +295,7 @@ function render() {
   const types = Object.entries(c.byType).sort((a, b) => b[1].act - a[1].act);
   const models = Object.entries(c.byModel).sort((a, b) => b[1] - a[1]).filter(([, v]) => v > 0).slice(0, 6);
   const cell = m => m ? (fmtH(m.act) + ' · ' + fmtTok(m.out)) : '—';
-  const recent = c.sess.filter(s => !s.session_id.includes(':agent-')).sort((a, b) => b.last_ts.localeCompare(a.last_ts)).slice(0, state.rows);
+  const recent = c.sess.filter(s => !isSub(s)).sort((a, b) => b.last_ts.localeCompare(a.last_ts)).slice(0, state.rows);
   const outliers = Object.entries(c.outMap).sort((a, b) => b[1].act - a[1].act).slice(0, 10);
   // напоминание о ретроспективе — по всем проектам, не по выбранному периоду
   const retro = RAW.retro || [];

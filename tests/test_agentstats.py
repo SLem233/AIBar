@@ -410,3 +410,21 @@ def test_remote_review_never_advances_local_boundary(ledger):
     data = agentstats.load_data(ledger)
     assert data["retro"][0]["last_ts"].startswith("2026")
     assert data["remote_retro"][0]["last_ts"] == "2029"
+
+
+def test_codex_child_counts_tokens_once_but_not_session_or_time():
+    import subprocess
+    from pathlib import Path
+    program = Path(agentstats.__file__).with_name("resources").joinpath("stats_compute.js").read_text(encoding="utf8")
+    script = """
+const mskDay = () => '2026-12-28';
+const sessions = ['parent', 'parent:child','child:nested'].map((session_id,i)=>({
+    session_id, agent:'codex', project:'P', time_reliable:1,
+    active_seconds:i?0:420, output_tokens:100,first_ts:'2026-12-28', last_ts:'2026-12-28'
+}));
+const state = {sessions, daily:sessions.map(r=>({...r,date:'2026-12-28'})),
+               dailyModels:[],dailyTools:[],period:0};
+const c=compute();
+console.log(JSON.stringify([c.nSess,c.nSub,c.tAct,c.tOut,c.byDayMap['2026-12-28'].sess,c.subTok.parent?.out]));
+"""
+    assert json.loads(subprocess.check_output(["node", "-"],input=(program+script).encode())) == [1,2,420,300,1,200]
