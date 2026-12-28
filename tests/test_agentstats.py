@@ -372,3 +372,41 @@ def test_stats_page_renders_review_block(ledger, vault, tmp_path):
     text = out.read_text(encoding="utf-8")
     assert "RAW.review" in text
     assert "/cards-review" in text
+
+def test_retro_only_registered_interactive_sessions(ledger):
+    (ledger.parent / "data").mkdir()
+    ledger = ledger.rename(ledger.parent / "data" / ledger.name)
+    config = ledger.parent.parent / "config" / "projects.yaml"
+    config.parent.mkdir(exist_ok=True)
+    config.write_text("projects: [{name: AIBar}]", encoding="utf8")
+    with sqlite3.connect(ledger) as db:
+        db.execute("alter table sessions add column is_automated integer default 0")
+        db.execute("insert into sessions(agent,session_id,project,last_ts,is_automated) values('codex','extra','AIBar','2030',1)")
+        db.execute("insert into sessions(agent,session_id,project,last_ts) values('claude-bali','other','Bali/unmapped','2029')")
+    pending = agentstats.load_data(ledger)["retro"]
+    assert [x["project"] for x in pending] == ["AIBar"]
+    assert pending[0]["last_ts"] < "2030"
+
+def test_bali_project_fragments_add_time_once_without_extra_session():
+    import subprocess
+    from pathlib import Path
+    program = Path(agentstats.__file__).with_name("resources").joinpath("stats_compute.js").read_text(encoding="utf8")
+    script = """
+const mskDay = () => '2026-12-01';
+const sessions = ['a', 'a:agent-project-xyz'].map((session_id,i)=>({
+    session_id, agent:'claude-bali', project:'P'+i, time_reliable:1,
+    active_seconds:60, first_ts:'2026-12-01', last_ts:'2026-12-01'
+}));
+const state = {sessions, daily:sessions.map(r=>({...r,date:'2026-12-01'})),
+               dailyModels:[],dailyTools:[],period:0};
+const c=compute();
+console.log(JSON.stringify([c.nSess,c.tAct,c.byDayMap['2026-12-01'].act,c.byProj.P1.act]));
+"""
+    assert json.loads(subprocess.check_output(["node", "-"],input=(program+script).encode())) == [1,120,120,60]
+
+def test_remote_review_never_advances_local_boundary(ledger):
+    with sqlite3.connect(ledger) as db:
+        db.execute("insert into sessions(agent,session_id,project,last_ts) values('claude-bali','remote','AIBar','2029')")
+    data = agentstats.load_data(ledger)
+    assert data["retro"][0]["last_ts"].startswith("2026")
+    assert data["remote_retro"][0]["last_ts"] == "2029"

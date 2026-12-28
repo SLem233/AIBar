@@ -299,6 +299,7 @@ function render() {
   const outliers = Object.entries(c.outMap).sort((a, b) => b[1].act - a[1].act).slice(0, 10);
   // напоминание о ретроспективе — по всем проектам, не по выбранному периоду
   const retro = RAW.retro || [];
+  const remote = RAW.remote_retro || [];
   const review = RAW.review || [];
   const upd = new Date(new Date(c.maxTs).getTime() + MSK).toISOString().slice(0, 16).replace('T', ' ') + ' МСК';
 
@@ -347,7 +348,7 @@ function render() {
         <div>
           <h2 class="sec" style="margin-bottom:var(--space-4);">Агенты</h2>
           <div class="agentcards">
-            ${agents.map(([a, v]) => `<div class="card"><div class="k">${esc(agentName(a))}</div><div class="v tnum">${fmtH(v.act)}</div><div class="m tnum">${v.sess} сессий · ${c.tAct ? Math.round(v.act / c.tAct * 100) : 0}% времени<br>in ${fmtTok(v.in)} · out ${fmtTok(v.out)}</div></div>`).join('')}
+            ${agents.map(([a, v]) => `<div class="card"><div class="k">${esc(agentName(a))}</div><div class="v tnum">${a === "claude-bali" ? (v.act ? "≈ " + fmtH(v.act) : "Нет данных") : fmtH(v.act)}</div><div class="m tnum">${v.sess} сессий · ${c.tAct ? Math.round(v.act / c.tAct * 100) : 0}% времени<br>in ${fmtTok(v.in)} · out ${fmtTok(v.out)}</div></div>`).join('')}
           </div>
         </div>
         <div>
@@ -438,7 +439,12 @@ function render() {
     ${retro.length ? `<div class="hr"></div><section>
       <h2 class="sec" style="margin-bottom:var(--space-2);">Материал для ретроспективы</h2>
       <p style="font-size:14.5px;color:var(--color-neutral-700);margin:0 0 var(--space-4);max-width:70ch;">В этих проектах есть сессии новее последней ретроспективы — «Инсайты» и «Паттерны» в карточках отстали. Пополнить: <span class="mono" style="font-size:13.5px;">/session-retrospective</span> (статус проекта — <span class="mono" style="font-size:13.5px;">/project-status</span>).</p>
-      ${retro.map(r => `<div class="krow"><div>${projName(r.project)}</div><div class="r tnum">последняя сессия ${fmtDay(r.last_ts)} · ретроспектива ${r.since ? fmtDay(r.since) : 'не проводилась'}</div></div>`).join('')}
+      ${retro.map(r => `<div class="krow"><div>${projName(r.project)}</div><div class="r tnum">последняя сессия ${fmtDay(r.last_ts)} · ${r.since ? 'разобрано по ' + fmtDay(r.since) : 'нет отметки о разборе'}</div></div>`).join('')}
+    </section>` : ''}
+    ${remote.length ? `<div class="hr"></div><section>
+      <h2 class="sec">Сессии Claude на Bali</h2>
+      <p>Эти сессии разбираются на сервере AI Presale. Здесь указана дата последнего вызова. Выводы сохраняются в карточках проектов.</p>
+      ${remote.map(r => `<div class="krow"><div>${projName(r.project)}</div><div class="r tnum">${fmtDay(r.last_ts)}</div></div>`).join('')}
     </section>` : ''}
     ${review.length ? `<div class="hr"></div><section>
       <h2 class="sec" style="margin-bottom:var(--space-2);">Обзор карточек отстал</h2>

@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import markdown
+import yaml
 
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QMessageBox
@@ -51,7 +52,7 @@ FROM daily_models
 # Активность сессии (AgentPulse ≥ 29.07.2026): чем агент занимался, сколько раз
 # упирался в контекст, с каким effort и режимом одобрения. На ledger, собранном
 # до миграции, этих колонок нет — читаем их только если они реально есть.
-_SESSION_ACTIVITY_COLS = ("compactions", "tool_calls", "effort", "approval_mode")
+_SESSION_ACTIVITY_COLS = ("compactions", "tool_calls", "effort", "approval_mode", "is_automated")
 _DAILY_ACTIVITY_COLS = ("compactions", "tool_calls")
 
 _DAILY_TOOLS_SQL = """
@@ -170,7 +171,7 @@ def _retro_pending(sessions: list[dict], marks: dict[str, str]) -> list[dict]:
     last_by: dict[str, str] = {}
     for s in sessions:
         name, ts = s.get("project"), s.get("last_ts") or ""
-        if name and ts > last_by.get(name, ""):
+        if name and not s.get("is_automated") and ts > last_by.get(name, ""):
             last_by[name] = ts
     pending = [
         {"project": name, "last_ts": last, "since": marks.get(name) or ""}
@@ -275,13 +276,20 @@ def load_data(
             review_mark = ""  # обзора карточек ещё не было
     finally:
         con.close()
+    eligible = sessions
+    registry = db_path.parent.parent / "config" / "projects.yaml"
+    if registry.is_file():
+        config = yaml.safe_load(registry.read_text(encoding="utf-8"))
+        registered = {p["name"] for p in config["projects"]}
+        eligible = [s for s in sessions if s["project"] in registered]
     projects = {s["project"] for s in sessions if s["project"]}
     return {
         "sessions": sessions,
         "daily": daily,
         "daily_models": daily_models,
         "daily_tools": daily_tools,
-        "retro": _retro_pending(sessions, marks),
+        "retro": _retro_pending([s for s in eligible if s["agent"] != "claude-bali"], marks),
+        "remote_retro": _retro_pending([s for s in sessions if s["agent"] == "claude-bali"], {}),
         "review": _review_pending(cards_dir, review_mark),
         "cards": _card_links(projects, Path(cards_dir) if cards_dir else None),
         # Сессии «вне реестра» старше этой отметки помечены как «не для

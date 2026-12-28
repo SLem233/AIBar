@@ -27,6 +27,7 @@ function compute() {
   const { period } = state;
   const { sessions: all, daily, dailyModels, dailyTools } = visibleActivity();
   const isSub = s => s.session_id.includes(':agent-');
+  const fragment = s => s.agent === 'claude-bali' && s.session_id.includes(':agent-project-');
   let maxTs = '';
   // Окно дат остаётся прежним при переключении фильтра.
   for (const s of state.sessions) if (s.last_ts > maxTs) maxTs = s.last_ts;
@@ -100,7 +101,8 @@ function compute() {
       if (s.approval_mode) byApproval[s.approval_mode] = (byApproval[s.approval_mode] || 0) + 1;
     }
     tIn += inTok; tOut += out; tCache += cache;
-    if (!sub) { tAct += act; nSess++; } else {
+    if (!sub || fragment(s)) tAct += act;
+    if (!sub) nSess++; else {
       nSub++;
       const pid = s.session_id.split(':agent-')[0];
       const t = subTok[pid] || (subTok[pid] = { in: 0, out: 0 });
@@ -109,11 +111,12 @@ function compute() {
     const bump = (map, k) => {
       const m = map[k] || (map[k] = { act: 0, in: 0, out: 0, sess: 0 });
       m.in += inTok; m.out += out;
-      if (!sub) { m.act += act; m.sess++; }
+      if (!sub || fragment(s)) m.act += act;
+      if (!sub) m.sess++;
     };
     bump(byProj, proj); bump(byAgent, s.agent); bump(byType, s.task_type || 'без типа');
     const mm = mtx[proj + '||' + s.agent] || (mtx[proj + '||' + s.agent] = { act: 0, out: 0 });
-    mm.out += out; if (!sub) mm.act += act;
+    mm.out += out; if (!sub || fragment(s)) mm.act += act;
     // «Вне реестра»: сессии до отметки outliers_since помечены как «не для
     // анализа» и список не засоряют; всё новое появляется как обычно.
     if (!s.project && !sub && (!RAW.outliers_since || s.last_ts > RAW.outliers_since)) {
@@ -141,7 +144,7 @@ function compute() {
     const dm = byDayMap[r.date] || (byDayMap[r.date] = { act: 0, out: 0, sess: 0 });
     // время субагентов не считается (как и везде), токены — считаются,
     // иначе сумма столбиков не сходится с KPI
-    if (r.time_reliable && !r.session_id.includes(':agent-')) dm.act += r.active_seconds || 0;
+    if (r.time_reliable && (!isSub(r) || fragment(r))) dm.act += r.active_seconds || 0;
     dm.out += r.output_tokens || 0;
   }
   for (const r of dailyModels) {  // точные модели по дням
